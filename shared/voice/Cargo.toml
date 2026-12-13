@@ -1,0 +1,8 @@
+[package]
+license = "MIT"
+authors = ["huuuuuuho <huz00036@gmail.com>"]
+name = "e1-voice"
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.85"
+publish = false

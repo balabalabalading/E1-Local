@@ -1,0 +1,18 @@
+[package]
+license = "MIT"
+authors = ["huuuuuuho <huz00036@gmail.com>"]
+name = "e1-pairing"
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.85"
+publish = false
+
+[dependencies]
+base64 = "0.22.1"
+e1-tls = { path = "../tls" }
+rcgen = { version = "=0.13.2", default-features = false, features = ["crypto", "ring"] }
+time = { version = "0.3", default-features = false, features = ["std"] }
+zeroize = "1.9"
+
+[dev-dependencies]
+rustls = { version = "0.23.40", default-features = false, features = ["std", "ring"] }

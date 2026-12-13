@@ -1,0 +1,24 @@
+[package]
+license = "MIT"
+authors = ["huuuuuuho <huz00036@gmail.com>"]
+name = "e1-wifi-agent"
+version = "0.2.0"
+edition = "2024"
+rust-version = "1.85"
+publish = false
+
+[dependencies]
+e1-voice = { path = "../../shared/voice" }
+socket2 = "0.6.5"
+hmac = "0.12.1"
+sha2 = "0.10.9"
+
+e1-tls = { path = "../../shared/tls" }
+
+[dev-dependencies]
+e1-desktop-core = { path = "../../desktop/core" }
+rcgen = { version = "=0.13.2", default-features = false, features = ["crypto", "ring"] }
+tempfile = "3"
+
+[target.'cfg(unix)'.dependencies]
+libc = "0.2"

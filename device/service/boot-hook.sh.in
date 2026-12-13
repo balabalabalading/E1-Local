@@ -1,0 +1,5 @@
+# E1_LOCAL_AGENT_BOOT_HOOK_V1
+# Added in userdata only; source-safe, no reboot or original-file replacement.
+if [ -f '@SERVICE_DIR@/enabled' ] && [ -f '@SERVICE_DIR@/supervisor.sh' ]; then
+    /usr/bin/setsid /bin/sh '@SERVICE_DIR@/supervisor.sh' </dev/null >>'@SERVICE_DIR@/supervisor.log' 2>&1 &
+fi
