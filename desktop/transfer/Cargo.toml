@@ -1,0 +1,19 @@
+[package]
+license = "MIT"
+authors = ["huuuuuuho <huz00036@gmail.com>"]
+name = "e1-transfer"
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.85"
+publish = false
+
+[dependencies]
+e1-desktop-core = { path = "../core" }
+fs2 = "0.4.3"
+serde = { version = "1.0", features = ["derive"] }
+serde_json = "1.0"
+sha2 = "0.10.9"
+
+[dev-dependencies]
+hmac = "0.12.1"
+tempfile = "3"

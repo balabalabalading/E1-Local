@@ -1,0 +1,383 @@
+use e1_desktop_core::{Client, Error, RecordingList};
+use serde::{Deserialize, Serialize};
+use std::fs::File;
+use std::io::{ErrorKind, Read};
+use std::net::{IpAddr, Ipv4Addr, SocketAddr};
+use std::path::{Path, PathBuf};
+use std::time::Duration;
+
+const MAX_PAIRING_BYTES: u64 = 64 * 1024;
+#[cfg(target_os = "macos")]
+pub(crate) mod direct;
+pub(crate) mod resolution;
+#[cfg(any(target_os = "macos", all(test, unix)))]
+pub(crate) mod trash;
+
+// This type is deliberately neither Serialize nor Debug. It never crosses IPC.
+struct Pairing {
+    address: SocketAddr,
+    token: String,
+    fingerprint: Option<String>,
+    tls: Option<TlsPeer>,
+}
+
+struct TlsPeer {
+    ca_der: Vec<u8>,
+    server_name: String,
+}
+
+impl Pairing {
+    fn setup_id(&self) -> String {
+        use sha2::{Digest, Sha256};
+        format!(
+            "{:x}",
+            Sha256::digest(format!("e1-setup-v1:{}:{:?}", self.token, self.fingerprint))
+        )
+    }
+    fn client(&self, timeout: Duration) -> e1_desktop_core::Result<Client> {
+        match &self.tls {
+            Some(peer) => Client::new_secure(
+                self.address,
+                &self.token,
+                timeout,
+                &peer.ca_der,
+                &peer.server_name,
+            ),
+            None => Client::new(self.address, &self.token, timeout),
+        }
+    }
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct RawPairing {
+    host: String,
+    #[serde(default)]
+    lifecycle: Option<String>,
+    port: u16,
+    token: String,
+    protocol_version: u8,
+    #[serde(default)]
+    fingerprint: Option<String>,
+    #[serde(default, deserialize_with = "present_string")]
+    tls_ca_der: Option<String>,
+    #[serde(default, deserialize_with = "present_string")]
+    tls_server_name: Option<String>,
+}
+
+// A present null/number is invalid, rather than indistinguishable from absence.
+fn present_string<'de, D: serde::Deserializer<'de>>(
+    deserializer: D,
+) -> Result<Option<String>, D::Error> {
+    String::deserialize(deserializer).map(Some)
+}
+
+#[derive(Clone, Serialize)]
+pub struct PairingStatus {
+    pub state: &'static str,
+    pub message: &'static str,
+    // A non-secret, address-independent key for local onboarding progress.
+    pub setup_id: Option<String>,
+}
+
+#[derive(Serialize)]
+pub struct ConnectionSnapshot {
+    pub state: &'static str,
+    pub message: String,
+    pub recordings: Option<RecordingList>,
+}
+
+enum PairingFailure {
+    Missing,
+    Invalid,
+    Unreadable,
+}
+
+fn parse_pairing(bytes: &[u8]) -> Result<Pairing, PairingFailure> {
+    let raw: RawPairing = serde_json::from_slice(bytes).map_err(|_| PairingFailure::Invalid)?;
+    let host = if raw.host == "bluetooth"
+        && raw.protocol_version == 3
+        && raw.lifecycle.as_deref() == Some("persistent")
+    {
+        Ipv4Addr::UNSPECIFIED
+    } else {
+        raw.host
+            .parse::<Ipv4Addr>()
+            .ok()
+            .filter(Ipv4Addr::is_private)
+            .ok_or(PairingFailure::Invalid)?
+    };
+    if raw.port != 47437
+        || raw.token.len() != 64
+        || !raw
+            .token
+            .bytes()
+            .all(|byte| byte.is_ascii_digit() || (b'a'..=b'f').contains(&byte))
+    {
+        return Err(PairingFailure::Invalid);
+    }
+    let tls = match raw.protocol_version {
+        2 if raw.tls_ca_der.is_none() && raw.tls_server_name.is_none() => None,
+        3 => {
+            let fingerprint = raw.fingerprint.as_deref().ok_or(PairingFailure::Invalid)?;
+            let encoded_ca = raw.tls_ca_der.as_deref().ok_or(PairingFailure::Invalid)?;
+            let server_name = raw.tls_server_name.ok_or(PairingFailure::Invalid)?;
+            let ca_der = e1_pairing::validate_peer(fingerprint, encoded_ca, &server_name)
+                .map_err(|_| PairingFailure::Invalid)?;
+            Some(TlsPeer {
+                ca_der,
+                server_name,
+            })
+        }
+        _ => return Err(PairingFailure::Invalid),
+    };
+    Ok(Pairing {
+        address: SocketAddr::new(IpAddr::V4(host), raw.port),
+        token: raw.token,
+        fingerprint: raw.fingerprint,
+        tls,
+    })
+}
+
+fn load_pairing(path: &Path) -> Result<Pairing, PairingFailure> {
+    let file = File::open(path).map_err(|error| match error.kind() {
+        ErrorKind::NotFound => PairingFailure::Missing,
+        _ => PairingFailure::Unreadable,
+    })?;
+    let mut bytes = Vec::new();
+    file.take(MAX_PAIRING_BYTES + 1)
+        .read_to_end(&mut bytes)
+        .map_err(|_| PairingFailure::Unreadable)?;
+    if bytes.len() as u64 > MAX_PAIRING_BYTES {
+        return Err(PairingFailure::Invalid);
+    }
+    parse_pairing(&bytes)
+}
+
+fn failure_status(failure: PairingFailure) -> PairingStatus {
+    match failure {
+        PairingFailure::Missing => PairingStatus {
+            state: "missing",
+            message: "首次使用，请点击「开始设置」，用数据线连接你的 E1。",
+            setup_id: None,
+        },
+        PairingFailure::Invalid => PairingStatus {
+            state: "invalid",
+            setup_id: None,
+            message: "本机配对格式不兼容或已损坏。需要完整的 v2 或 TLS 安全配对，请通过 USB 检查或重新配对。原配置未更改。",
+        },
+        PairingFailure::Unreadable => PairingStatus {
+            state: "unreadable",
+            setup_id: None,
+            message: "无法读取本机配对。请检查当前账户的文件访问权限后重试。原配置未更改。",
+        },
+    }
+}
+
+pub fn pairing_status(path: &Path) -> PairingStatus {
+    match load_pairing(path) {
+        Ok(pairing) => PairingStatus {
+            state: "ready",
+            setup_id: Some(pairing.setup_id()),
+            message: if pairing.tls.is_some() {
+                "已完成加密配对。请让 E1 保持开机，使用蓝牙直连或连接同一 Wi-Fi。"
+            } else {
+                "这台电脑已有旧版连接设置。可以连接使用，也可在设置中升级为加密连接。"
+            },
+        },
+        Err(error) => failure_status(error),
+    }
+}
+
+pub fn default_pairing_path() -> Option<PathBuf> {
+    #[cfg(target_os = "macos")]
+    return dirs::data_dir().map(|path| path.join("SogouE1/wifi-session.json"));
+    #[cfg(target_os = "windows")]
+    return dirs::data_local_dir().map(|path| path.join("SogouE1/wifi-session.json"));
+    #[cfg(not(any(target_os = "macos", target_os = "windows")))]
+    None
+}
+
+#[cfg(target_os = "macos")]
+pub(crate) fn remember_usb(fingerprint: &str, address: Option<&str>, host: Option<Ipv4Addr>) {
+    let Some(pairing) = default_pairing_path().and_then(|p| load_pairing(&p).ok()) else {
+        return;
+    };
+    if pairing.fingerprint.as_deref() == Some(fingerprint) {
+        direct::remember(&pairing, address, host, true);
+    }
+}
+
+pub fn default_pairing_status() -> PairingStatus {
+    default_pairing_path()
+        .map(|path| pairing_status(&path))
+        .unwrap_or(PairingStatus {
+            state: "unsupported",
+            setup_id: None,
+            message: "当前平台尚未配置配对目录。需要先完成支持平台的 USB 配对。",
+        })
+}
+
+pub fn failed(message: &str) -> ConnectionSnapshot {
+    ConnectionSnapshot {
+        state: "failed",
+        message: message.to_owned(),
+        recordings: None,
+    }
+}
+
+fn core_failure(error: Error) -> ConnectionSnapshot {
+    let message = match error {
+        Error::Authentication => "设备身份验证失败。请确认使用正确的 E1 配对，必要时通过 USB 重新配对。",
+        #[cfg(target_os="macos")]
+        Error::Io(_) if direct::preference()==direct::Preference::Bluetooth => "蓝牙连接已中断。请确认 E1 在附近，且已启用支持蓝牙的设备服务。",
+        Error::Io(_) => "无法连接 E1。请确认设备开机、服务已启用、电脑与 E1 在同一局域网，并检查应用的本地网络权限。设备地址变动且找不到时，接入 USB 数据线并点「检查 USB」，随后重试。",
+        Error::Remote(_) => "E1 拒绝了读取请求。请确认设备服务版本兼容，稍后重试。",
+        Error::Protocol(_) => "E1 返回的数据格式不兼容。请通过 USB 检查设备服务版本后重试。",
+        Error::InvalidInput(_) | Error::Random => "无法准备安全连接。请检查配对或重新启动应用后重试。",
+    };
+    // Never return device-supplied errors or credential-bearing parse details.
+    failed(message)
+}
+
+#[cfg(test)]
+fn query_device(client: &Client) -> ConnectionSnapshot {
+    if let Err(error) = client.ping() {
+        return core_failure(error);
+    }
+    list_snapshot(client)
+}
+
+fn list_snapshot(client: &Client) -> ConnectionSnapshot {
+    match client.list_recordings() {
+        Ok(list) => ConnectionSnapshot {
+            state: "connected",
+            message: format!("已验证 E1 身份，读取 {} 条录音。", list.count),
+            recordings: Some(list),
+        },
+        Err(error) => core_failure(error),
+    }
+}
+
+pub fn check_from_path(path: &Path, cancelled: &dyn Fn() -> bool) -> ConnectionSnapshot {
+    let pairing = match load_pairing(path) {
+        Ok(pairing) => pairing,
+        Err(error) => return failed(failure_status(error).message),
+    };
+    let resolver = resolution::EndpointResolver::new(pairing, Duration::from_secs(5));
+    match resolver.resolve(resolver.cached(), cancelled) {
+        Ok(_) if cancelled() => failed("地址解析已取消，未开始新的业务操作。"),
+        Ok(client) => {
+            let snapshot = list_snapshot(&client);
+            #[cfg(target_os = "macos")]
+            if let Some(list) = &snapshot.recordings {
+                resolver.record_success(&client, list.bluetooth_address.as_deref());
+            }
+            if snapshot.recordings.is_none() && !cancelled() {
+                resolver.invalidate_file_transport();
+            }
+            snapshot
+        }
+        Err(error) => {
+            if !cancelled() {
+                resolver.invalidate_file_transport();
+            }
+            failed(&resolution_message(error))
+        }
+    }
+}
+
+pub fn check_saved_connection(cancelled: &dyn Fn() -> bool) -> ConnectionSnapshot {
+    match default_pairing_path() {
+        Some(path) => check_from_path(&path, cancelled),
+        None => failed(default_pairing_status().message),
+    }
+}
+
+pub(crate) struct ImportContext {
+    pub fingerprint: String,
+    resolver: resolution::EndpointResolver,
+}
+// The device hashes the full recording before STAT and GET_RANGE headers.
+// Keep endpoint probing/authentication and body-stall detection at their
+// existing short timeouts; only an import's file preparation gets this wait.
+const IMPORT_FILE_PREPARATION_TIMEOUT: Duration = Duration::from_secs(30);
+impl ImportContext {
+    pub(crate) fn record_list(&self, client: &Client, list: &RecordingList) {
+        #[cfg(target_os = "macos")]
+        self.resolver
+            .record_success(client, list.bluetooth_address.as_deref());
+        #[cfg(not(target_os = "macos"))]
+        let _ = (client, list);
+    }
+
+    pub fn initial(&self, cancelled: &dyn Fn() -> bool) -> e1_desktop_core::Result<Client> {
+        self.resolver
+            .resolve(self.resolver.cached(), cancelled)?
+            .with_file_preparation_timeout(IMPORT_FILE_PREPARATION_TIMEOUT)
+    }
+    pub fn reconnect(
+        &self,
+        previous: &Client,
+        cancelled: &dyn Fn() -> bool,
+    ) -> e1_desktop_core::Result<Client> {
+        self.resolver
+            .resolve(previous.address(), cancelled)?
+            .with_file_preparation_timeout(IMPORT_FILE_PREPARATION_TIMEOUT)
+    }
+}
+
+pub(crate) fn import_context(path: &Path) -> Result<ImportContext, String> {
+    let pairing = load_pairing(path).map_err(|error| failure_status(error).message.to_owned())?;
+    let fingerprint = pairing
+        .fingerprint
+        .as_ref()
+        .filter(|value| {
+            value.len() == 64
+                && value
+                    .bytes()
+                    .all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))
+        })
+        .cloned()
+        .ok_or_else(|| "配对缺少有效设备指纹，请通过 USB 检查配对后再导入。".to_owned())?;
+    Ok(ImportContext {
+        fingerprint,
+        resolver: resolution::EndpointResolver::new(pairing, Duration::from_secs(5)),
+    })
+}
+
+pub(crate) fn microphone_client(
+    path: &Path,
+    cancelled: &dyn Fn() -> bool,
+) -> Result<Client, String> {
+    let pairing = load_pairing(path).map_err(|error| failure_status(error).message.to_owned())?;
+    let resolver = resolution::EndpointResolver::new(pairing, Duration::from_secs(1));
+    resolver
+        .resolve_input(cancelled)
+        .map_err(resolution_message)
+}
+
+pub(crate) fn resolution_message(error: Error) -> String {
+    match &error {
+        Error::InvalidInput("Bluetooth pairing unavailable") => {
+            "尚未记录这台 E1 的蓝牙地址。请先用 USB 检查，或通过 Wi-Fi 连接一次。".into()
+        }
+        #[cfg(target_os = "macos")]
+        Error::Io(_) if direct::preference() == direct::Preference::Bluetooth => {
+            "蓝牙未连通。请确认 E1 在附近、已更新设备服务，并允许本应用使用蓝牙。".into()
+        }
+        Error::Io(error) if error.kind() == ErrorKind::Interrupted => {
+            "地址解析已取消，未开始新的业务操作。".into()
+        }
+        Error::Io(error) if matches!(error.kind(), ErrorKind::TimedOut | ErrorKind::WouldBlock) => {
+            "查找 E1 或验证连接超时。请唤醒 E1 并检查本地网络。若换过网络，接入数据线后用「检查 USB」刷新地址。".into()
+        }
+        Error::Io(error) if error.kind() == ErrorKind::ResourceBusy => {
+            "仍有只读地址探测正在收尾，请稍后重试。".into()
+        }
+        _ => core_failure(error).message,
+    }
+}
+
+#[cfg(test)]
+pub(crate) mod tests;

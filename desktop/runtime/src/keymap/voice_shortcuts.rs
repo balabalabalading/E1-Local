@@ -1,0 +1,535 @@
+use super::{fresh_press, modifier_flag, Action, Settings, Shortcut};
+use serde::{Deserialize, Serialize};
+use std::{
+    collections::{BTreeMap, BTreeSet},
+    io::{self, Read, Write},
+    path::{Path, PathBuf},
+};
+
+pub(super) const MARK: u16 = 2;
+pub(super) const RECORD: u16 = 4;
+const FN_FLAG: u64 = 1 << 23;
+const INDEPENDENT_MODIFIERS: u64 = 0x1e0000;
+
+#[derive(Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+pub(super) struct VoiceShortcuts {
+    pub(super) toggle: Shortcut,
+    pub(super) hold: Shortcut,
+}
+impl Default for VoiceShortcuts {
+    fn default() -> Self {
+        Self {
+            toggle: Shortcut {
+                key: 9,
+                modifiers: vec![62, 55],
+            },
+            hold: Shortcut {
+                key: 63,
+                modifiers: vec![],
+            },
+        }
+    }
+}
+impl VoiceShortcuts {
+    pub(super) fn load(path: Option<&Path>) -> Self {
+        path.and_then(|path| {
+            if !std::fs::symlink_metadata(path.parent()?).ok()?.is_dir()
+                || !std::fs::symlink_metadata(path).ok()?.is_file()
+            {
+                return None;
+            }
+            let mut bytes = Vec::new();
+            std::fs::File::open(path)
+                .ok()?
+                .take(4097)
+                .read_to_end(&mut bytes)
+                .ok()?;
+            (bytes.len() <= 4096).then_some(bytes)
+        })
+        .and_then(|bytes| serde_json::from_slice::<Self>(&bytes).ok())
+        .filter(|shortcuts| shortcuts.validate().is_ok())
+        .unwrap_or_default()
+    }
+
+    pub(super) fn settings(self) -> Settings {
+        let mut settings = Settings::default();
+        settings.bindings.insert(MARK, Action::Shortcut);
+        settings.bindings.insert(RECORD, Action::Shortcut);
+        settings.shortcuts.insert(MARK, self.hold);
+        settings.shortcuts.insert(RECORD, self.toggle);
+        settings
+    }
+
+    fn validate(&self) -> Result<(), &'static str> {
+        if !valid(&self.toggle) || !valid(&self.hold) {
+            return Err(
+                "快捷键无效。请选择受支持的单键，或用修饰键搭配字母、数字、空格或 F1–F12。",
+            );
+        }
+        if self.toggle.key == self.hold.key
+            && modifier_groups(&self.toggle) == modifier_groups(&self.hold)
+        {
+            return Err("录音与暂停键和 MARK 键需要不同的快捷键。");
+        }
+        Ok(())
+    }
+
+    pub(super) fn save(&self, path: &Path) -> Result<(), String> {
+        self.validate()?;
+        let bytes = serde_json::to_vec(self).map_err(|_| "无法编码语音快捷键。")?;
+        let error = "无法保存语音快捷键。";
+        let parent = path.parent().ok_or(error)?;
+        prepare_private_directory(parent).map_err(|_| error)?;
+        match std::fs::symlink_metadata(path) {
+            Ok(metadata) if metadata.is_file() => {}
+            Err(failure) if failure.kind() == io::ErrorKind::NotFound => {}
+            _ => return Err(error.into()),
+        }
+        let nonce = getrandom::u64().map_err(|_| error)?;
+        let temp = path.with_extension(format!("json.{nonce:016x}.tmp"));
+        let mut options = std::fs::OpenOptions::new();
+        options.write(true).create_new(true);
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::OpenOptionsExt;
+            options.mode(0o600);
+        }
+        let mut file = options.open(&temp).map_err(|_| error)?;
+        let written = file.write_all(&bytes).and_then(|_| file.sync_all());
+        drop(file);
+        if written.and_then(|()| std::fs::rename(&temp, path)).is_err() {
+            let _ = std::fs::remove_file(temp);
+            return Err(error.into());
+        }
+        Ok(())
+    }
+}
+
+fn prepare_private_directory(path: &Path) -> io::Result<()> {
+    match std::fs::symlink_metadata(path) {
+        Ok(metadata) if metadata.is_dir() => return Ok(()),
+        Err(error) if error.kind() == io::ErrorKind::NotFound => {
+            let mut builder = std::fs::DirBuilder::new();
+            builder.recursive(true);
+            #[cfg(unix)]
+            {
+                use std::os::unix::fs::DirBuilderExt;
+                builder.mode(0o700);
+            }
+            builder.create(path)?;
+        }
+        Err(error) => return Err(error),
+        Ok(_) => {}
+    }
+    if std::fs::symlink_metadata(path)?.is_dir() {
+        Ok(())
+    } else {
+        Err(io::ErrorKind::InvalidInput.into())
+    }
+}
+
+pub(super) fn path() -> Option<PathBuf> {
+    super::super::connection::default_pairing_path()
+        .and_then(|path| path.parent().map(|dir| dir.join("voice-shortcuts.json")))
+}
+
+fn modifier_groups(shortcut: &Shortcut) -> u64 {
+    shortcut
+        .modifiers
+        .iter()
+        .filter_map(|&key| modifier_flag(key))
+        .fold(0, |flags, modifier| {
+            flags | (modifier & INDEPENDENT_MODIFIERS)
+        })
+}
+
+fn valid(shortcut: &Shortcut) -> bool {
+    let function = matches!(shortcut.key, 96..=101 | 103 | 109 | 111 | 118 | 120 | 122);
+    if shortcut.modifiers.is_empty() {
+        return function || matches!(shortcut.key, 54 | 60..=63);
+    }
+    let alphanumeric_or_space = matches!(shortcut.key,
+        0..=9 | 11..=23 | 25..=26 | 28..=29 | 31..=32 | 34..=35 | 37..=38 | 40 | 45..=46 | 49);
+    (function || alphanumeric_or_space)
+        // This also rejects unknown modifiers and both sides of one group.
+        && shortcut.modifiers.len() == modifier_groups(shortcut).count_ones() as usize
+        && shortcut.modifiers.iter().all(|&key| modifier_flag(key).is_some())
+}
+
+struct Stroke {
+    pressed: Vec<(u16, u64)>,
+    flags: u64,
+}
+
+impl Stroke {
+    fn press(
+        shortcut: &Shortcut,
+        inherited: Option<&Self>,
+        emit: &mut impl FnMut(u16, bool, u64) -> bool,
+    ) -> Result<Self, &'static str> {
+        let mut stroke = Self {
+            pressed: Vec::with_capacity(shortcut.modifiers.len() + 1),
+            flags: inherited.map_or(0, |held| held.flags),
+        };
+        for key in shortcut.modifiers.iter().copied().chain([shortcut.key]) {
+            // Each synthetic key can be down only once. Keep shared modifiers
+            // and the MARK primary key owned by MARK until it is released.
+            if inherited.is_some_and(|held| held.pressed.iter().any(|&(owned, _)| owned == key)) {
+                continue;
+            }
+            let flag = if key == 63 {
+                FN_FLAG
+            } else {
+                modifier_flag(key).unwrap_or(0)
+            };
+            let flags = stroke.flags | flag;
+            if !emit(key, true, flags) {
+                stroke.release(emit);
+                return Err("发送快捷键失败，请检查辅助功能权限。");
+            }
+            stroke.pressed.push((key, stroke.flags));
+            stroke.flags = flags;
+        }
+        Ok(stroke)
+    }
+
+    fn release(self, emit: &mut impl FnMut(u16, bool, u64) -> bool) -> bool {
+        let mut ok = true;
+        for (key, flags) in self.pressed.into_iter().rev() {
+            // Retry the failed release alone. Never repeat a successful press.
+            ok = (emit(key, false, flags) || emit(key, false, flags)) && ok;
+        }
+        ok
+    }
+}
+
+pub(super) struct Mapping<Emit: FnMut(u16, bool, u64) -> bool> {
+    down: BTreeSet<u16>,
+    held: Option<Stroke>,
+    emit: Emit,
+}
+impl<Emit: FnMut(u16, bool, u64) -> bool> Mapping<Emit> {
+    pub(super) fn new(emit: Emit) -> Self {
+        Self {
+            down: BTreeSet::new(),
+            held: None,
+            emit,
+        }
+    }
+
+    pub(super) fn event(
+        &mut self,
+        code: u16,
+        value: i32,
+        shortcuts: &BTreeMap<u16, Shortcut>,
+        allowed: impl FnOnce() -> bool,
+    ) -> Result<Option<u16>, &'static str> {
+        if !fresh_press(&mut self.down, code, value) {
+            if code == MARK && value == 0 {
+                self.release_mark()?;
+            }
+            return Ok(None);
+        }
+        if !matches!(code, MARK | RECORD) {
+            return Ok(Some(code));
+        }
+        if !allowed() {
+            return Err("发送快捷键失败，请检查辅助功能权限。");
+        }
+        let shortcut = shortcuts.get(&code).ok_or("该按键的快捷键尚未配置。")?;
+        if code == MARK {
+            self.held = Some(Stroke::press(shortcut, None, &mut self.emit)?);
+        } else {
+            if self
+                .held
+                .as_ref()
+                .is_some_and(|held| held.pressed.iter().any(|&(key, _)| key == shortcut.key))
+            {
+                return Ok(Some(code));
+            }
+            let tap = Stroke::press(shortcut, self.held.as_ref(), &mut self.emit)?;
+            if !tap.release(&mut self.emit) {
+                return Err("释放快捷键失败，请检查辅助功能权限。");
+            }
+        }
+        Ok(Some(code))
+    }
+
+    fn release_mark(&mut self) -> Result<(), &'static str> {
+        if let Some(held) = self.held.take() {
+            if !held.release(&mut self.emit) {
+                return Err("释放快捷键失败，请检查辅助功能权限。");
+            }
+        }
+        Ok(())
+    }
+}
+impl<Emit: FnMut(u16, bool, u64) -> bool> Drop for Mapping<Emit> {
+    fn drop(&mut self) {
+        let _ = self.release_mark();
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::cell::RefCell;
+
+    fn chord(key: u16, modifiers: &[u16]) -> Shortcut {
+        Shortcut {
+            key,
+            modifiers: modifiers.to_vec(),
+        }
+    }
+
+    #[test]
+    fn isolated_profile_exposes_two_shortcuts_and_persists_only_a_valid_pair() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("voice-shortcuts.json");
+        let legacy_file = dir.path().join("keymap-settings.json");
+        std::fs::write(&legacy_file, b"legacy settings").unwrap();
+
+        let settings = VoiceShortcuts::load(Some(&path)).settings();
+        assert_eq!(settings.shortcuts[&4], chord(9, &[62, 55]));
+        assert_eq!(settings.shortcuts[&2], chord(63, &[]));
+        assert_eq!(settings.trigger, 63);
+        assert_eq!(settings.tap_trigger, None);
+        assert_eq!(
+            settings.bindings,
+            BTreeMap::from([
+                (2, Action::Shortcut),
+                (3, Action::None),
+                (4, Action::Shortcut),
+                (5, Action::None),
+                (6, Action::None),
+            ])
+        );
+
+        let updated = VoiceShortcuts {
+            toggle: chord(4, &[55]),
+            hold: chord(61, &[]),
+        };
+        updated.save(&path).unwrap();
+        let loaded = VoiceShortcuts::load(Some(&path));
+        assert_eq!(loaded.toggle, updated.toggle);
+        assert_eq!(loaded.hold, updated.hold);
+        assert_eq!(std::fs::read(&legacy_file).unwrap(), b"legacy settings");
+
+        let conflicting = VoiceShortcuts {
+            toggle: chord(9, &[62, 55]),
+            hold: chord(9, &[54, 59]),
+        };
+        assert!(conflicting.save(&path).is_err());
+        assert_eq!(VoiceShortcuts::load(Some(&path)).hold, updated.hold);
+        std::fs::write(&path, b"{bad json").unwrap();
+        assert_eq!(
+            VoiceShortcuts::load(Some(&path)).hold,
+            settings.shortcuts[&2]
+        );
+    }
+
+    #[test]
+    fn first_use_saves_before_pairing_and_refuses_unexpected_paths() {
+        let temp = tempfile::tempdir().unwrap();
+        let app_support = temp.path().join("Library/Application Support");
+        let directory = app_support.join("SogouE1");
+        let path = directory.join("voice-shortcuts.json");
+        let shortcuts = VoiceShortcuts::default();
+
+        shortcuts.save(&path).unwrap();
+        assert_eq!(VoiceShortcuts::load(Some(&path)).hold, shortcuts.hold);
+        assert!(!directory.join("wifi-session.json").exists());
+
+        let another_file = app_support.join("old-file");
+        std::fs::write(&another_file, b"contents unrelated to E1").unwrap();
+        assert!(shortcuts
+            .save(&another_file.join("voice-shortcuts.json"))
+            .is_err());
+        assert_eq!(
+            std::fs::read(&another_file).unwrap(),
+            b"contents unrelated to E1"
+        );
+
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::{symlink, PermissionsExt};
+            let mode = |path: &Path| std::fs::metadata(path).unwrap().permissions().mode() & 0o777;
+            assert_eq!(mode(&directory), 0o700);
+            std::fs::set_permissions(&directory, std::fs::Permissions::from_mode(0o750)).unwrap();
+            shortcuts.save(&path).unwrap();
+            assert_eq!(mode(&directory), 0o750);
+            assert_eq!(mode(&path), 0o600);
+
+            let linked_parent = app_support.join("linked-directory");
+            symlink(&directory, &linked_parent).unwrap();
+            assert!(shortcuts
+                .save(&linked_parent.join("voice-shortcuts.json"))
+                .is_err());
+            let linked_file = directory.join("linked-file.json");
+            symlink(&another_file, &linked_file).unwrap();
+            assert!(shortcuts.save(&linked_file).is_err());
+            assert!(std::fs::symlink_metadata(&linked_file)
+                .unwrap()
+                .is_symlink());
+        }
+    }
+
+    #[test]
+    fn real_shortcuts_accept_supported_keys_and_reject_ambiguous_input() {
+        for key in [54, 60, 61, 62, 63, 122, 111] {
+            assert!(valid(&chord(key, &[])));
+        }
+        assert!(valid(&chord(49, &[54])));
+        assert!(valid(&chord(9, &[62, 55])));
+        assert!(valid(&chord(111, &[55])));
+        for invalid in [
+            chord(9, &[]),
+            chord(61, &[55]),
+            chord(63, &[55]),
+            chord(59, &[]),
+            chord(9, &[62, 59]),
+            chord(9, &[55, 55]),
+            chord(9, &[63]),
+            chord(127, &[55]),
+            chord(53, &[]),
+            chord(52, &[55]),
+        ] {
+            assert!(!valid(&invalid), "{invalid:?}");
+        }
+    }
+
+    #[test]
+    fn physical_edges_dispatch_taps_and_hold_without_any_audio_state() {
+        let events = RefCell::new(Vec::new());
+        let mut mapping = Mapping::new(|key, pressed, flags| {
+            events.borrow_mut().push((key, pressed, flags));
+            true
+        });
+        let settings = VoiceShortcuts::default().settings();
+        let ctrl = modifier_flag(62).unwrap();
+        let both = ctrl | modifier_flag(55).unwrap();
+        let tap = [
+            (62, true, ctrl),
+            (55, true, both),
+            (9, true, both),
+            (9, false, both),
+            (55, false, ctrl),
+            (62, false, 0),
+        ];
+
+        for (code, value, last) in [
+            (3, 1, Some(3)),
+            (4, 0, None),
+            (4, 1, Some(4)),
+            (4, 1, None),
+            (4, 2, None),
+            (4, 0, None),
+            (6, 1, Some(6)),
+            (4, 1, Some(4)),
+        ] {
+            assert_eq!(
+                mapping
+                    .event(code, value, &settings.shortcuts, || true)
+                    .unwrap(),
+                last
+            );
+        }
+        assert_eq!(&*events.borrow(), &[tap, tap].concat());
+        events.borrow_mut().clear();
+
+        assert_eq!(
+            mapping.event(2, 1, &settings.shortcuts, || true).unwrap(),
+            Some(2)
+        );
+        assert_eq!(
+            mapping.event(2, 2, &settings.shortcuts, || true).unwrap(),
+            None
+        );
+        assert_eq!(
+            mapping.event(2, 1, &settings.shortcuts, || true).unwrap(),
+            None
+        );
+        assert_eq!(&*events.borrow(), &[(63, true, 1 << 23)]);
+        let mut updated = settings.shortcuts;
+        updated.insert(2, chord(61, &[]));
+        assert_eq!(mapping.event(2, 0, &updated, || true).unwrap(), None);
+        assert_eq!(mapping.event(2, 0, &updated, || true).unwrap(), None);
+        assert_eq!(&*events.borrow(), &[(63, true, 1 << 23), (63, false, 0)]);
+
+        mapping.event(2, 1, &updated, || true).unwrap();
+        drop(mapping); // Closing, sleep, or losing the device while MARK is held.
+        assert_eq!(
+            &events.borrow()[2..],
+            &[(61, true, modifier_flag(61).unwrap()), (61, false, 0)]
+        );
+    }
+
+    #[test]
+    fn failed_press_undoes_successful_events_and_release_retries_only_the_failed_key() {
+        let events = RefCell::new(Vec::new());
+        let mut failed_release = false;
+        let mut mapping = Mapping::new(|key, pressed, flags| {
+            events.borrow_mut().push((key, pressed, flags));
+            match (key, pressed) {
+                (9, true) => false,
+                (55, false) if !failed_release => {
+                    failed_release = true;
+                    false
+                }
+                _ => true,
+            }
+        });
+        let settings = VoiceShortcuts::default().settings();
+        assert!(mapping.event(4, 1, &settings.shortcuts, || true).is_err());
+        let ctrl = modifier_flag(62).unwrap();
+        let both = ctrl | modifier_flag(55).unwrap();
+        assert_eq!(
+            &*events.borrow(),
+            &[
+                (62, true, ctrl),
+                (55, true, both),
+                (9, true, both),
+                (55, false, ctrl),
+                (55, false, ctrl),
+                (62, false, 0)
+            ]
+        );
+        events.borrow_mut().clear();
+        assert!(mapping.event(2, 1, &settings.shortcuts, || false).is_err());
+        assert!(events.borrow().is_empty());
+    }
+
+    #[test]
+    fn toggle_respects_modifiers_already_held_by_mark() {
+        let events = RefCell::new(Vec::new());
+        let mut mapping = Mapping::new(|key, pressed, flags| {
+            events.borrow_mut().push((key, pressed, flags));
+            true
+        });
+        let settings = VoiceShortcuts {
+            toggle: chord(9, &[62, 55]),
+            hold: chord(4, &[62]),
+        }
+        .settings();
+        mapping.event(2, 1, &settings.shortcuts, || true).unwrap();
+        mapping.event(4, 1, &settings.shortcuts, || true).unwrap();
+        mapping.event(2, 0, &settings.shortcuts, || false).unwrap();
+
+        let ctrl = modifier_flag(62).unwrap();
+        let both = ctrl | modifier_flag(55).unwrap();
+        assert_eq!(
+            &*events.borrow(),
+            &[
+                (62, true, ctrl),
+                (4, true, ctrl),
+                (55, true, both),
+                (9, true, both),
+                (9, false, both),
+                (55, false, ctrl),
+                (4, false, ctrl),
+                (62, false, 0)
+            ]
+        );
+    }
+}

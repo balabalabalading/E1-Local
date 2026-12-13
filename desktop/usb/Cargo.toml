@@ -1,0 +1,16 @@
+[package]
+license = "MIT"
+authors = ["huuuuuuho <huz00036@gmail.com>"]
+name = "e1-usb"
+version = "0.1.0"
+edition = "2024"
+publish = false
+
+[dependencies]
+rsadb = { version = "=0.1.1", default-features = false, features = ["usb"] }
+sha2 = "0.10"
+getrandom = "0.4"
+tokio = { version = "1", features = ["rt-multi-thread", "macros", "time", "fs"] }
+
+[dev-dependencies]
+tempfile = "3"

@@ -1,0 +1,18 @@
+[package]
+license = "MIT"
+authors = ["huuuuuuho <huz00036@gmail.com>"]
+name = "e1-microphone"
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.85"
+publish = false
+
+[dependencies]
+e1-desktop-core = { path = "../core" }
+e1-audio = { path = "../audio" }
+
+[dev-dependencies]
+e1-service = { path = "../service" }
+e1-pairing = { path = "../../shared/pairing" }
+tempfile = "3"
+serde_json = "1.0.149"

@@ -1,0 +1,24 @@
+[package]
+license = "MIT"
+authors = ["huuuuuuho <huz00036@gmail.com>"]
+name = "e1-service"
+version = "0.1.0"
+edition = "2024"
+publish = false
+
+[dependencies]
+e1-pairing = { path = "../../shared/pairing" }
+async-trait = "0.1"
+e1-usb = { path = "../usb" }
+e1-desktop-core = { path = "../core" }
+fs2 = "0.4"
+getrandom = "0.4"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+sha2 = "0.10"
+tempfile = "3"
+tokio = { version = "1", features = ["rt-multi-thread", "macros", "time"] }
+
+[target.'cfg(unix)'.dependencies]
+libc = "0.2"
+

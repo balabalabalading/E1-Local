@@ -1,0 +1,21 @@
+[package]
+license = "MIT"
+authors = ["huuuuuuho <huz00036@gmail.com>"]
+name = "e1-desktop-core"
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.85"
+publish = false
+
+[dependencies]
+e1-voice = { path = "../../shared/voice" }
+getrandom = "0.3.4"
+hmac = "0.12.1"
+sha2 = "0.10.9"
+serde = { version = "1.0.228", features = ["derive"] }
+serde_json = "1.0.149"
+if-addrs = "0.14.0"
+e1-tls = { path = "../../shared/tls" }
+
+[dev-dependencies]
+rcgen = { version = "=0.13.2", default-features = false, features = ["crypto", "ring"] }
