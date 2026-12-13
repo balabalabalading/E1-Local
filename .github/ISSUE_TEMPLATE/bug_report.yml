@@ -1,0 +1,28 @@
+name: 问题反馈
+description: 提交可以复现的 E1 Local 问题
+body:
+  - type: markdown
+    attributes:
+      value: 请勿附带真实录音、配对资料或私钥。分享截图或日志前，请先遮盖个人路径、设备标识和网络信息。
+  - type: input
+    id: macos-version
+    attributes:
+      label: macOS 版本
+      placeholder: 例如 macOS 14.7
+    validations:
+      required: true
+  - type: input
+    id: app-version
+    attributes:
+      label: E1 Local 版本
+      description: 在「设置 → 关于 E1 Local」查看版本和构建号。
+      placeholder: 例如 0.2.0-beta.2（构建 8）
+    validations:
+      required: true
+  - type: textarea
+    id: reproduction
+    attributes:
+      label: 复现步骤
+      description: 请按顺序写出操作、预期结果和实际结果。
+    validations:
+      required: true

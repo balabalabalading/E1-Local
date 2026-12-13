@@ -1,0 +1,51 @@
+name: E1 Local for Mac
+
+on:
+  workflow_dispatch:
+  pull_request:
+    paths:
+      - '.github/workflows/native-macos.yml'
+      - 'LICENSE'
+      - 'SECURITY.md'
+      - 'desktop/**'
+      - 'shared/**'
+      - 'device/**'
+
+permissions:
+  contents: read
+
+concurrency:
+  group: e1-mac-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  arm64:
+    name: Native app, offline fixtures and distribution materials
+    runs-on: macos-26
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v7
+        with:
+          python-version: '3.11'
+      - name: Set up the locked Rust toolchain and standard library notices
+        run: |
+          test "$(uname -m)" = arm64
+          rustup toolchain install 1.95.0 --profile minimal --component rust-docs
+          echo 'RUSTUP_TOOLCHAIN=1.95.0' >> "$GITHUB_ENV"
+          echo "CARGO_TARGET_DIR=$RUNNER_TEMP/e1-target" >> "$GITHUB_ENV"
+          echo "E1_PYTHON=$(command -v python3)" >> "$GITHUB_ENV"
+      - name: Runtime, device protocol and local lifecycle tests
+        run: desktop/macos/test-runtime.sh
+      - name: Native models and offscreen SwiftUI fixtures
+        run: desktop/macos/test.sh --render
+      - name: Ad hoc build and package contents
+        run: |
+          desktop/macos/build.sh
+          export E1_TEST_APP="$PWD/desktop/macos/target/release/E1 Local.app"
+          codesign --verify --strict "$E1_TEST_APP"
+          python3 desktop/macos/Tests/test_release.py
+          python3 desktop/macos/Tests/test_export.py
+          python3 desktop/macos/Tools/export_source.py "$RUNNER_TEMP/E1-Local-source.zip"

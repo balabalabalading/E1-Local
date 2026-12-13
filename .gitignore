@@ -1,0 +1,75 @@
+# macOS metadata and Python runtime files
+.DS_Store
+**/__pycache__/
+*.py[cod]
+
+# Rust build output
+**/target/
+
+# Local exports, audio captures, and import state
+*.mov
+*.MOV
+*.mp4
+!desktop/macos/Resources/usb-guide.mp4
+*.mp3
+*.wav
+*.m4a
+*.flac
+*.caf
+*.pcm
+*.ogg
+*.opus
+*.aiff
+*.aac
+*.sqlite3
+*.sqlite3-shm
+*.sqlite3-wal
+*.sqlite
+*.sqlite-shm
+*.sqlite-wal
+*.db
+*.db-shm
+*.db-wal
+*.partial
+
+# Local credentials and environment configuration
+.env
+.env.*
+!.env.example
+*.pem
+*.p12
+*.pfx
+wifi-session.json
+direct-peer.json
+companion-index.json
+desktop-settings.json
+desktop-usb-operation.json
+keymap-settings.json
+microphone-settings.json
+persistent-install.json
+adbkey
+
+# TLS pairing transaction recovery and private staging
+persistent-tls-install.json
+.e1-tls-stage-*/
+.e1-tls-rollback-*/
+server-key.der
+
+# Local-only release and signing material
+*.dmg
+*.pkg
+*.app/
+*.dSYM/
+*.mobileprovision
+*.p8
+*.key
+*.der
+*.cer
+*.keystore
+*.keychain-db
+*.xcarchive/
+E1-Local-*.zip
+SHA256SUMS
+*.log
+*.json.lock
+adbkey.pub
