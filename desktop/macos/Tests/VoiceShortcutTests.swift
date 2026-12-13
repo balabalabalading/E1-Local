@@ -1,0 +1,30 @@
+@MainActor func testVoiceShortcuts() {
+    let defaults = VoiceShortcutMappings.defaults
+    precondition(defaults.toggle == Shortcut(key: 9, modifiers: [62, 55]))
+    precondition(defaults.hold == Shortcut(key: 63, modifiers: []))
+    precondition(VoiceShortcutMappings(shortcuts: [:]) == defaults)
+    precondition(VoiceShortcutMappings(shortcuts: ["4": defaults.hold, "2": defaults.toggle])
+        == VoiceShortcutMappings(toggle: defaults.hold, hold: defaults.toggle))
+    precondition(defaults.toggle.voiceLabel == "右 Control + 左 Command + V")
+    precondition(defaults.hold.voiceLabel == "Fn（地球键）")
+
+    let leftCommandV = Shortcut(key: 9, modifiers: [55])
+    let rightCommandV = Shortcut(key: 9, modifiers: [54])
+    precondition(leftCommandV.conflictsWithVoiceShortcut(rightCommandV))
+    precondition(defaults.toggle.conflictsWithVoiceShortcut(Shortcut(key: 9, modifiers: [54, 59])))
+    precondition(!defaults.toggle.conflictsWithVoiceShortcut(leftCommandV))
+    precondition(!defaults.hold.conflictsWithVoiceShortcut(Shortcut(key: 54, modifiers: [])))
+
+    let bareLetter = Shortcut(key: 9, modifiers: [])
+    let doubleCommand = Shortcut(key: 9, modifiers: [55, 54])
+    precondition(!bareLetter.isValidVoiceShortcut && !doubleCommand.isValidVoiceShortcut)
+    precondition(!Shortcut(key: 63, modifiers: [55]).isValidVoiceShortcut)
+    precondition(!Shortcut(key: 9, modifiers: [63]).isValidVoiceShortcut)
+    precondition(!Shortcut(key: 55, modifiers: []).isValidVoiceShortcut)
+    precondition(Shortcut(key: 62, modifiers: []).isValidVoiceShortcut)
+    precondition(Shortcut(key: 111, modifiers: []).voiceLabel == "F12")
+    precondition(Shortcut(key: 49, modifiers: [60]).voiceLabel == "右 Shift + 空格")
+    precondition(Shortcut(key: 122, modifiers: [55]).isValidVoiceShortcut)
+    precondition(defaults.replacing(.hold, with: leftCommandV).hold == leftCommandV)
+    precondition(defaults.replacing(.toggle, with: defaults.hold).conflicts)
+}
