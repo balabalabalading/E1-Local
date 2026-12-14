@@ -87,6 +87,7 @@ struct MenuPanel: View {
             }
             inputRow(title: VoiceInputCopy.keys, detail: model.keysDetail,
                      enabled: model.keysEnabled, page: .keys, change: model.setKeys)
+            Text("开启后接管除锁屏键外的 E1 按键。").font(Theme.caption).foregroundStyle(.secondary)
             if model.state?.keys.accessibilityGranted == false {
                 Button("去设置允许辅助功能") { model.openSettings(.keys) }.buttonStyle(.link)
             } else if model.keysWaiting && !model.mapping && !model.live {

@@ -313,7 +313,7 @@ final class Companion {
         if state?.keys.settings.needsAccess == true && state?.keys.accessibilityGranted == false {
             return "需要辅助功能权限"
         }
-        if state?.keys.listening == true { return "待命 · 侧面按键由 Mac 接管" }
+        if state?.keys.listening == true { return "待命 · E1 按键由 Mac 接管" }
         if state?.keys.settings.hasAction == false { return "按键服务未就绪" }
         if state?.keys.blockedByCapture == true { return "请先停止原机录音，随后自动重连" }
         if state?.keys.settings.needsAudio == true && state?.microphone.selectedOutputAvailable == false {
@@ -323,7 +323,7 @@ final class Companion {
     }
     var receivedKeyDetail: String? {
         guard keysEnabled, state?.keys.listening == true, let code = state?.keys.lastKey else { return nil }
-        return VoiceShortcutAction(rawValue: String(code))?.button ?? "其他侧键（未映射）"
+        return VoiceShortcutAction(rawValue: String(code))?.button ?? "其他 E1 按键（未映射）"
     }
 
     func setVoiceShortcuts(toggle: Shortcut, hold: Shortcut) {
