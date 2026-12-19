@@ -157,8 +157,12 @@ fn wrong_identity_without_a_trusted_candidate_retains_authentication_error() {
 #[test]
 fn total_deadline_and_cancel_return_without_waiting_for_read_only_probe() {
     let _serial = serial();
+    // Start directly in the delayed discovery fixture. A refused TCP connect
+    // can consume the entire deadline on Windows, freeing the slot before
+    // discovery ever starts and failing to exercise the intended condition.
+    let no_cache = SocketAddr::from(([0, 0, 0, 0], 47437));
     let (resolver, _) = resolver(
-        closed_address(),
+        no_cache,
         vec![],
         Duration::from_millis(25),
         Duration::from_millis(150),
@@ -168,27 +172,57 @@ fn total_deadline_and_cancel_return_without_waiting_for_read_only_probe() {
         matches!(resolver.resolve(resolver.cached(), &|| false), Err(e1_desktop_core::Error::Io(error)) if error.kind() == std::io::ErrorKind::TimedOut)
     );
     assert!(start.elapsed() < Duration::from_millis(120));
-    let (other, _) = self::resolver(
-        closed_address(),
-        vec![],
-        Duration::from_secs(1),
-        Duration::from_millis(150),
-    );
-    let start = Instant::now();
-    assert!(
-        matches!(other.resolve(other.cached(), &|| start.elapsed() >= Duration::from_millis(15)), Err(e1_desktop_core::Error::Io(error)) if error.kind() == std::io::ErrorKind::Interrupted)
-    );
-    assert!(start.elapsed() < Duration::from_millis(120));
-    let (third, _) = self::resolver(
-        closed_address(),
-        vec![],
-        Duration::from_secs(1),
-        Duration::ZERO,
-    );
+    wait_for_probe_slots();
+
+    // Cancellation returns to the caller before the outstanding worker
+    // releases its slot. Hold each worker until we have observed contention,
+    // regardless of the scheduler's thread startup time or timer granularity.
+    struct HeldDiscovery {
+        started: std::sync::OnceLock<Instant>,
+        release: Mutex<mpsc::Receiver<()>>,
+    }
+    impl Discovery for HeldDiscovery {
+        fn candidates(&self, _: &str, _: Duration) -> e1_desktop_core::Result<Vec<SocketAddr>> {
+            self.started.get_or_init(Instant::now);
+            let _ = self
+                .release
+                .lock()
+                .unwrap()
+                .recv_timeout(Duration::from_secs(5));
+            Ok(vec![])
+        }
+    }
+    let mut releases = vec![];
+    for _ in 0..2 {
+        let (send, receive) = mpsc::channel();
+        releases.push(send);
+        let held = Arc::new(HeldDiscovery {
+            started: std::sync::OnceLock::new(),
+            release: Mutex::new(receive),
+        });
+        let (mut other, _) =
+            self::resolver(no_cache, vec![], Duration::from_secs(2), Duration::ZERO);
+        other.discovery = held.clone();
+        let result = other.resolve(no_cache, &|| held.started.get().is_some());
+        assert!(
+            matches!(result, Err(Error::Io(error)) if error.kind() == std::io::ErrorKind::Interrupted)
+        );
+        assert!(held.started.get().unwrap().elapsed() < Duration::from_millis(120));
+    }
+    let (third, _) = self::resolver(no_cache, vec![], Duration::from_secs(1), Duration::ZERO);
     assert!(
         matches!(third.resolve(third.cached(), &|| false), Err(e1_desktop_core::Error::Io(error)) if error.kind() == std::io::ErrorKind::ResourceBusy)
     );
-    thread::sleep(Duration::from_millis(170));
+    drop(releases);
+    wait_for_probe_slots();
+}
+
+fn wait_for_probe_slots() {
+    let deadline = Instant::now() + Duration::from_secs(2);
+    while IN_FLIGHT.load(Ordering::Acquire) != 0 {
+        assert!(Instant::now() < deadline, "probe slots were not released");
+        thread::sleep(Duration::from_millis(1));
+    }
 }
 
 fn secure_resolver(

@@ -25,10 +25,14 @@ fn background(work: impl FnOnce() + Send + 'static, fail: impl FnOnce() + Send +
 }
 #[cfg(target_os = "macos")]
 mod bridge;
+#[cfg(any(windows, target_os = "macos"))]
+mod ffi;
+#[cfg(any(windows, test))]
+mod windows;
 
 fn input_changed() {
-    #[cfg(target_os = "macos")]
-    bridge::notify_input();
+    #[cfg(any(windows, target_os = "macos"))]
+    ffi::notify_input();
 }
 
 #[cfg(voice_logs)]
