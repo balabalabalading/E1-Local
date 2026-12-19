@@ -1,7 +1,7 @@
 use crate::operation::{OperationGate, OperationLease};
-#[cfg(feature = "local-voice-logs")]
+#[cfg(voice_logs)]
 use crate::voice_log::Trace;
-#[cfg(feature = "local-voice-logs")]
+#[cfg(voice_logs)]
 use e1_microphone::{DiagnosticEvent, SessionResult};
 use e1_microphone::{Microphone, Options, Phase, RemoteStop, StopMode};
 use serde::{Deserialize, Serialize};
@@ -143,7 +143,7 @@ pub enum InputOwner {
     Consumer,
 }
 
-#[cfg(feature = "local-voice-logs")]
+#[cfg(voice_logs)]
 fn request_trace(owner: InputOwner, origin: Option<Trace>) -> Trace {
     let detail = match owner {
         InputOwner::Manual => "manual",
@@ -156,7 +156,7 @@ fn request_trace(owner: InputOwner, origin: Option<Trace>) -> Trace {
     }
 }
 
-#[cfg(feature = "local-voice-logs")]
+#[cfg(voice_logs)]
 fn log_capture(trace: Trace, event: DiagnosticEvent) {
     let (event, detail) = match event {
         DiagnosticEvent::Health(window) => return trace.health(window),
@@ -186,7 +186,7 @@ fn log_capture(trace: Trace, event: DiagnosticEvent) {
     trace.emit(event, detail);
 }
 
-#[cfg(feature = "local-voice-logs")]
+#[cfg(voice_logs)]
 fn stop_kind(mode: StopMode) -> &'static str {
     match mode {
         StopMode::Immediate => "immediate",
@@ -232,9 +232,9 @@ struct Inner {
     capture_confirmed: bool,
     operation: Option<OperationLease>,
     next_consumer: bool,
-    #[cfg(feature = "local-voice-logs")]
+    #[cfg(voice_logs)]
     trace: Option<Trace>,
-    #[cfg(feature = "local-voice-logs")]
+    #[cfg(voice_logs)]
     queued_trace: Option<Trace>,
     cancelled: Arc<AtomicBool>,
 }
@@ -301,9 +301,9 @@ impl MicrophoneManager {
                 capture_confirmed: false,
                 operation: None,
                 next_consumer: false,
-                #[cfg(feature = "local-voice-logs")]
+                #[cfg(voice_logs)]
                 trace: None,
-                #[cfg(feature = "local-voice-logs")]
+                #[cfg(voice_logs)]
                 queued_trace: None,
                 cancelled: Arc::new(AtomicBool::new(false)),
             })),
@@ -496,22 +496,22 @@ impl MicrophoneManager {
     pub fn start(&self) -> Result<MicSnapshot, String> {
         self.start_for(InputOwner::Manual)
     }
-    #[cfg(feature = "local-voice-logs")]
+    #[cfg(voice_logs)]
     pub(crate) fn log_manual_start_rejected(&self) {
         request_trace(InputOwner::Manual, None).emit("mic_end", "keys_active");
     }
-    #[cfg(any(test, not(feature = "local-voice-logs")))]
+    #[cfg(any(test, not(voice_logs)))]
     pub(crate) fn consumer_demand(&self, active: bool) -> Result<(), String> {
         self.consumer_demand_with_origin(
             active,
-            #[cfg(feature = "local-voice-logs")]
+            #[cfg(voice_logs)]
             None,
         )
     }
     pub(crate) fn consumer_demand_with_origin(
         &self,
         active: bool,
-        #[cfg(feature = "local-voice-logs")] origin: Option<Trace>,
+        #[cfg(voice_logs)] origin: Option<Trace>,
     ) -> Result<(), String> {
         // A key can cause WeType to acquire the input. Its matching close
         // must never stop a session owned by the physical key (or vice versa).
@@ -525,7 +525,7 @@ impl MicrophoneManager {
                 && inner.cancelled.load(Ordering::Acquire)
                 && !self.gate.inputs_blocked()
             {
-                #[cfg(feature = "local-voice-logs")]
+                #[cfg(voice_logs)]
                 if !inner.next_consumer {
                     let trace = request_trace(InputOwner::Consumer, origin);
                     trace.emit("mic_queued", "consumer");
@@ -533,7 +533,7 @@ impl MicrophoneManager {
                 }
                 inner.next_consumer = true;
             } else {
-                #[cfg(feature = "local-voice-logs")]
+                #[cfg(voice_logs)]
                 request_trace(InputOwner::Consumer, origin).emit("mic_end", "already_active");
             }
             return Ok(());
@@ -541,7 +541,7 @@ impl MicrophoneManager {
         self.begin(
             inner,
             InputOwner::Consumer,
-            #[cfg(feature = "local-voice-logs")]
+            #[cfg(voice_logs)]
             origin,
         )
         .map(|_| ())
@@ -551,11 +551,11 @@ impl MicrophoneManager {
         self.begin(
             inner,
             owner,
-            #[cfg(feature = "local-voice-logs")]
+            #[cfg(voice_logs)]
             None,
         )
     }
-    #[cfg(feature = "local-voice-logs")]
+    #[cfg(voice_logs)]
     pub(crate) fn start_for_key(&self, origin: Trace) -> Result<MicSnapshot, String> {
         let inner = self.inner.lock().unwrap_or_else(|error| error.into_inner());
         self.begin(inner, InputOwner::Keys, Some(origin))
@@ -564,9 +564,9 @@ impl MicrophoneManager {
         &self,
         mut inner: std::sync::MutexGuard<'_, Inner>,
         owner: InputOwner,
-        #[cfg(feature = "local-voice-logs")] origin: Option<Trace>,
+        #[cfg(voice_logs)] origin: Option<Trace>,
     ) -> Result<MicSnapshot, String> {
-        #[cfg(feature = "local-voice-logs")]
+        #[cfg(voice_logs)]
         let trace = request_trace(owner, origin);
         let id = inner
             .snapshot
@@ -582,12 +582,12 @@ impl MicrophoneManager {
             })
             .cloned()
             .ok_or_else(|| {
-                #[cfg(feature = "local-voice-logs")]
+                #[cfg(voice_logs)]
                 trace.emit("mic_end", "output_unavailable");
                 "请先刷新并明确选择受支持的虚拟输出。".to_owned()
             })?;
         inner.operation = Some(self.gate.acquire("microphone").inspect_err(|_| {
-            #[cfg(feature = "local-voice-logs")]
+            #[cfg(voice_logs)]
             trace.emit(
                 "mic_end",
                 if self.gate.inputs_blocked() {
@@ -601,7 +601,7 @@ impl MicrophoneManager {
             inner,
             owner,
             id,
-            #[cfg(feature = "local-voice-logs")]
+            #[cfg(voice_logs)]
             trace,
         )
     }
@@ -610,9 +610,9 @@ impl MicrophoneManager {
         mut inner: std::sync::MutexGuard<'_, Inner>,
         owner: InputOwner,
         id: String,
-        #[cfg(feature = "local-voice-logs")] trace: Trace,
+        #[cfg(voice_logs)] trace: Trace,
     ) -> Result<MicSnapshot, String> {
-        #[cfg(feature = "local-voice-logs")]
+        #[cfg(voice_logs)]
         {
             trace.emit("mic_start", "accepted");
             inner.trace = Some(trace);
@@ -641,7 +641,7 @@ impl MicrophoneManager {
                 manager.prepare_and_observe(
                     id,
                     cancelled,
-                    #[cfg(feature = "local-voice-logs")]
+                    #[cfg(voice_logs)]
                     trace,
                 )
             })
@@ -650,7 +650,7 @@ impl MicrophoneManager {
             self.preparation_failed(
                 "无法创建麦克风后台任务。".into(),
                 false,
-                #[cfg(feature = "local-voice-logs")]
+                #[cfg(voice_logs)]
                 "worker_failed",
             );
             return Err("无法创建麦克风后台任务。".into());
@@ -661,10 +661,10 @@ impl MicrophoneManager {
         &self,
         message: String,
         cancelled: bool,
-        #[cfg(feature = "local-voice-logs")] reason: &'static str,
+        #[cfg(voice_logs)] reason: &'static str,
     ) {
         let mut inner = self.inner.lock().unwrap_or_else(|error| error.into_inner());
-        #[cfg(feature = "local-voice-logs")]
+        #[cfg(voice_logs)]
         if let Some(trace) = inner.trace.take() {
             trace.unstarted_summary();
             trace.emit("mic_end", reason);
@@ -682,7 +682,7 @@ impl MicrophoneManager {
     // consumer was stopping. No timer, no second click and no restart after an
     // error. A release, explicit stop or sleep revokes that demand under lock.
     fn complete(&self, mut inner: std::sync::MutexGuard<'_, Inner>) {
-        #[cfg(feature = "local-voice-logs")]
+        #[cfg(voice_logs)]
         {
             inner.trace = None;
         }
@@ -691,7 +691,7 @@ impl MicrophoneManager {
             && !self.gate.inputs_blocked()
         {
             if let Some(id) = inner.snapshot.selected_output_id.clone() {
-                #[cfg(feature = "local-voice-logs")]
+                #[cfg(voice_logs)]
                 let trace = inner
                     .queued_trace
                     .take()
@@ -700,13 +700,13 @@ impl MicrophoneManager {
                     inner,
                     InputOwner::Consumer,
                     id,
-                    #[cfg(feature = "local-voice-logs")]
+                    #[cfg(voice_logs)]
                     trace,
                 );
                 return;
             }
         }
-        #[cfg(feature = "local-voice-logs")]
+        #[cfg(voice_logs)]
         if let Some(trace) = inner.queued_trace.take() {
             trace.emit("mic_end", "queue_revoked");
         }
@@ -716,7 +716,7 @@ impl MicrophoneManager {
         &self,
         id: String,
         cancelled: Arc<AtomicBool>,
-        #[cfg(feature = "local-voice-logs")] trace: Trace,
+        #[cfg(voice_logs)] trace: Trace,
     ) {
         // Address resolution never holds the UI/status/exit mutex. The complete
         // preparation still owns the operation lease, including cancellation.
@@ -738,7 +738,7 @@ impl MicrophoneManager {
                     self.preparation_failed(
                         "已取消麦克风准备，未启动采音。".into(),
                         true,
-                        #[cfg(feature = "local-voice-logs")]
+                        #[cfg(voice_logs)]
                         "cancelled",
                     );
                     return;
@@ -757,7 +757,7 @@ impl MicrophoneManager {
                 self.preparation_failed(
                     "已取消麦克风准备，未启动采音。".into(),
                     true,
-                    #[cfg(feature = "local-voice-logs")]
+                    #[cfg(voice_logs)]
                     "cancelled",
                 );
                 return;
@@ -777,12 +777,12 @@ impl MicrophoneManager {
                         .as_ref()
                         == Some(&key) =>
             {
-                #[cfg(feature = "local-voice-logs")]
+                #[cfg(voice_logs)]
                 trace.emit("mic_prepare", "warm_hit");
                 native_session(client, id)
             }
             _ => {
-                #[cfg(feature = "local-voice-logs")]
+                #[cfg(voice_logs)]
                 trace.emit("mic_prepare", "warm_miss");
                 self.platform.create(&id, &cancelled)
             }
@@ -793,7 +793,7 @@ impl MicrophoneManager {
             self.preparation_failed(
                 "已取消麦克风准备，未启动采音。".into(),
                 true,
-                #[cfg(feature = "local-voice-logs")]
+                #[cfg(voice_logs)]
                 "cancelled",
             );
             return;
@@ -808,7 +808,7 @@ impl MicrophoneManager {
                 self.preparation_failed(
                     message,
                     false,
-                    #[cfg(feature = "local-voice-logs")]
+                    #[cfg(voice_logs)]
                     "connection_failed",
                 );
                 return;
@@ -816,19 +816,19 @@ impl MicrophoneManager {
         };
         // Serialize the final cancellation check with request_exit/stop. start()
         // only launches the native session; it does not resolve an address.
-        #[cfg(feature = "local-voice-logs")]
+        #[cfg(voice_logs)]
         let started = {
             trace.emit("mic_transport", transport.unwrap_or("unknown"));
             controller.start_with_diagnostics(move |event| log_capture(trace, event))
         };
-        #[cfg(not(feature = "local-voice-logs"))]
+        #[cfg(not(voice_logs))]
         let started = controller.start();
         if started.is_err() {
             drop(inner);
             self.preparation_failed(
                 "麦克风会话启动失败，未确认采音成功。".into(),
                 false,
-                #[cfg(feature = "local-voice-logs")]
+                #[cfg(voice_logs)]
                 "worker_failed",
             );
             return;
@@ -948,14 +948,14 @@ impl MicrophoneManager {
             return None;
         }
         inner.next_consumer = false;
-        #[cfg(feature = "local-voice-logs")]
+        #[cfg(voice_logs)]
         if let Some(trace) = inner.queued_trace.take() {
             trace.emit("mic_end", "queue_revoked");
         }
         inner.cancelled.store(true, Ordering::Release);
         self.standby_changed.notify_all();
         if inner.snapshot.active && inner.controller.is_none() {
-            #[cfg(feature = "local-voice-logs")]
+            #[cfg(voice_logs)]
             if inner.snapshot.phase != "stopping" {
                 if let Some(trace) = inner.trace {
                     inner.trace = Some(trace.stopping(stop_kind(_mode)));

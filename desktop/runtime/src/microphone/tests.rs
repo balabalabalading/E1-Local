@@ -451,13 +451,13 @@ fn consumer_reopening_during_stop_gets_one_new_capture_without_a_second_edge() {
     manager.select_output("virtual").unwrap();
     manager.consumer_demand(true).unwrap();
     wait_phase(&manager, "running");
-    #[cfg(feature = "local-voice-logs")]
+    #[cfg(voice_logs)]
     let first_trace = manager.inner.lock().unwrap().trace.unwrap();
     manager.consumer_demand(false).unwrap();
     assert_eq!(manager.snapshot().phase, "stopping");
     manager.consumer_demand(true).unwrap();
     manager.consumer_demand(true).unwrap();
-    #[cfg(feature = "local-voice-logs")]
+    #[cfg(voice_logs)]
     let queued_trace = manager.inner.lock().unwrap().queued_trace.unwrap();
     assert_eq!(manager.snapshot().phase, "stopping");
     assert_eq!(platform.created.load(Ordering::Acquire), 1);
@@ -468,7 +468,7 @@ fn consumer_reopening_during_stop_gets_one_new_capture_without_a_second_edge() {
     manager.consumer_demand(false).unwrap();
     wait_phase(&manager, "stopped");
     assert!(!manager.gate.busy());
-    #[cfg(feature = "local-voice-logs")]
+    #[cfg(voice_logs)]
     {
         let first = crate::voice_log::events(first_trace);
         let queued = crate::voice_log::events(queued_trace);
@@ -521,17 +521,17 @@ fn a_failed_remote_stop_retires_the_pending_request() {
     manager.select_output("virtual").unwrap();
     manager.consumer_demand(true).unwrap();
     wait_phase(&manager, "running");
-    #[cfg(feature = "local-voice-logs")]
+    #[cfg(voice_logs)]
     let first_trace = manager.inner.lock().unwrap().trace.unwrap();
     manager.consumer_demand(false).unwrap();
     manager.consumer_demand(true).unwrap();
-    #[cfg(feature = "local-voice-logs")]
+    #[cfg(voice_logs)]
     let queued_trace = manager.inner.lock().unwrap().queued_trace.unwrap();
     wait_phase(&manager, "failed");
     assert_eq!(manager.snapshot().remote_stop, "failed");
     assert_eq!(platform.created.load(Ordering::Acquire), 1);
     assert!(!manager.gate.busy());
-    #[cfg(feature = "local-voice-logs")]
+    #[cfg(voice_logs)]
     {
         let first = crate::voice_log::events(first_trace);
         assert!(first.contains(&("mic_remote_stop", "failed")));
@@ -578,7 +578,7 @@ fn actual_microphone_transport_follows_the_capture_lifecycle() {
     assert_eq!(manager.actual_transport(), None);
 }
 
-#[cfg(feature = "local-voice-logs")]
+#[cfg(voice_logs)]
 #[test]
 fn observed_demand_keeps_its_trace_when_queued_behind_a_stop() {
     let (manager, _, _) = setup(Duration::from_millis(190), false);

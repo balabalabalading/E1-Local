@@ -24,17 +24,19 @@ def digest(file):
 class Release(unittest.TestCase):
     def check_release_executable(self):
         binary = Path(os.environ['E1_TEST_APP']) / 'Contents/MacOS/E1Local'
-        self.assertFalse(b'E1_PRIVATE_VOICE_LOG_V1' in binary.read_bytes(),
-                         'The release executable contains personal voice diagnostics.')
+        data = binary.read_bytes()
+        for marker in (b'E1_PRIVATE_VOICE_LOG_V1', b'voiceDemandToken', b'E1LocalVoice'):
+            self.assertFalse(marker in data, 'The release executable contains personal voice diagnostics.')
 
     def test_rejects_personal_voice_log_binary(self):
         with TemporaryDirectory() as directory:
             binary = Path(directory) / 'Contents/MacOS/E1Local'
             binary.parent.mkdir(parents=True)
-            binary.write_bytes(b'\x00E1_PRIVATE_VOICE_LOG_V1\x00')
-            with patch.dict(os.environ, {'E1_TEST_APP': directory}):
-                with self.assertRaisesRegex(AssertionError, 'personal voice diagnostics'):
-                    self.check_release_executable()
+            for marker in (b'E1_PRIVATE_VOICE_LOG_V1', b'voiceDemandToken', b'E1LocalVoice'):
+                with self.subTest(marker=marker), patch.dict(os.environ, {'E1_TEST_APP': directory}):
+                    binary.write_bytes(b'\x00' + marker + b'\x00')
+                    with self.assertRaisesRegex(AssertionError, 'personal voice diagnostics'):
+                        self.check_release_executable()
 
     @unittest.skipUnless(os.getenv('E1_TEST_APP'), 'requires a built app')
     def test_release_excludes_personal_voice_diagnostics(self):

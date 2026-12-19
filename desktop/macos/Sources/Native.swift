@@ -81,7 +81,7 @@ enum InputOwner: String, Decodable, Sendable { case manual, keys, consumer }
 struct MicDemand: Encodable, Sendable {
     let action = "micDemand"
     let active: Bool
-#if LOCAL_VOICE_LOGS
+#if DEBUG
     let voiceDemandToken: UInt64?
 #endif
 }

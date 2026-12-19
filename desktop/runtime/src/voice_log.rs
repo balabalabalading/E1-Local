@@ -1,4 +1,4 @@
-//! Compiled only into the personal diagnostic build. No strings from the
+//! Compiled only into Debug builds. No strings from the
 //! device, OS, preferences or error messages cross this boundary.
 use std::{
     fs,

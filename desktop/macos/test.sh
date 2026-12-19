@@ -3,6 +3,7 @@
 set -euo pipefail
 cd "$(dirname "$0")/../.."
 source desktop/macos/toolchain.sh
+swift+=("${swift_release_paths[@]}")
 ci=0
 render=0
 hardware=0

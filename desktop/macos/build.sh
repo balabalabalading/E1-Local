@@ -3,29 +3,23 @@
 set -euo pipefail
 cd "$(dirname "$0")/../.."
 app_name="E1 Local.app"
-runtime_options=(--release)
-case "${1:-}" in
-    "")
-        [[ $# == 0 ]] || exit 2
-        source desktop/macos/toolchain.sh
-        root="${E1_BUNDLE_ROOT:-$out/release}"
-        sign_identity="${E1_SIGN_IDENTITY:--}"
-        ;;
-    --local-voice-logs)
-        [[ $# == 1 ]] || exit 2
-        source desktop/macos/toolchain.sh --local-voice-logs
-        root="$out"
-        app_name="E1 Local (Voice Logs).app"
-        sign_identity=-
-        runtime_options+=(--features local-voice-logs)
-        swift+=(-D LOCAL_VOICE_LOGS)
-        ;;
-    *)
-        echo "Usage: $0 or desktop/macos/build-local-voice.sh" >&2
-        exit 2
-        ;;
-esac
-build_runtime "${runtime_options[@]}"
+source desktop/macos/toolchain.sh
+if [[ $# == 0 || ( $# == 1 && "$1" == --debug ) ]]; then
+    profile=debug
+    root="$out/debug"
+    sign_identity=-
+    swift+=(-D DEBUG -Onone -g)
+    build_runtime
+elif [[ $# == 1 && "$1" == --release ]]; then
+    profile=release
+    root="${E1_BUNDLE_ROOT:-$out/release}"
+    sign_identity="${E1_SIGN_IDENTITY:--}"
+    swift+=("${swift_release_paths[@]}" -O -whole-module-optimization -Xlinker -dead_strip)
+    build_runtime --release
+else
+    echo "Usage: $0 [--debug|--release]" >&2
+    exit 2
+fi
 python="${E1_PYTHON:-$(command -v python3.11 || command -v python3)}"
 "$python" -c 'import tomllib' || { echo 'Set E1_PYTHON to Python 3.11 or later.' >&2; exit 2; }
 mkdir -p "$root" "$out/AppIcon.iconset"
@@ -38,10 +32,21 @@ plutil -lint "$bundle/Contents/Info.plist"
 xcrun swiftc -module-cache-path "$out/modules" "$host/Tools/AppIcon.swift" "$host/Sources/E1Icon.swift" -o "$out/icon"
 "$out/icon" "$out/AppIcon.iconset"
 iconutil -c icns "$out/AppIcon.iconset" -o "$resources/AppIcon.icns"
-"${swift[@]}" -O -whole-module-optimization -Xlinker -dead_strip \
-    "$host"/Sources/*.swift -L "$CARGO_TARGET_DIR/$rust_target/release" "${libs[@]}" \
+"${swift[@]}" \
+    "$host"/Sources/*.swift -L "$CARGO_TARGET_DIR/$rust_target/$profile" "${libs[@]}" \
     -o "$bundle/Contents/MacOS/E1Local"
-xcrun strip -x "$bundle/Contents/MacOS/E1Local"
+if [[ "$profile" == release ]]; then
+    xcrun strip -x "$bundle/Contents/MacOS/E1Local"
+fi
+# Refuse a mixed Swift/Rust build before signing or replacing a working app.
+"$python" - "$profile" "$bundle/Contents/MacOS/E1Local" <<'PYTHON'
+from pathlib import Path
+import sys
+binary = Path(sys.argv[2]).read_bytes()
+for marker in (b'E1_PRIVATE_VOICE_LOG_V1', b'voiceDemandToken', b'E1LocalVoice'):
+    if (marker in binary) != (sys.argv[1] == 'debug'):
+        raise SystemExit(f"Voice diagnostics do not match {sys.argv[1]} profile: {marker!r}")
+PYTHON
 cp LICENSE "$resources/LICENSE.txt"
 # The approved digest excludes source camera video, audio and metadata.
 "$python" -c 'import runpy

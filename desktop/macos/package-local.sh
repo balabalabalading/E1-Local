@@ -17,7 +17,7 @@ name="E1-Local-${version}-macos-arm64"
 image="$destination/$name.dmg"
 stage=$(mktemp -d "$destination/.image.XXXXXXXX")
 export E1_BUNDLE_ROOT="$stage"
-"$host/build.sh"
+"$host/build.sh" --release
 app="$stage/E1 Local.app"
 E1_TEST_APP="$app" "$python" "$host/Tests/test_release.py"
 verify_developer_id() {

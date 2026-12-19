@@ -17,7 +17,7 @@ static INPUT_OBSERVER: OnceLock<extern "C" fn()> = OnceLock::new();
 pub extern "C" fn e1_observe_input(observer: extern "C" fn()) {
     let _ = INPUT_OBSERVER.set(observer);
 }
-#[cfg(feature = "local-voice-logs")]
+#[cfg(voice_logs)]
 #[no_mangle]
 pub extern "C" fn e1_voice_input_log(event: u8) {
     let (event, detail) = match event {
@@ -31,11 +31,11 @@ pub extern "C" fn e1_voice_input_log(event: u8) {
     crate::voice_log::Trace::new().emit(event, detail);
 }
 
-#[cfg(feature = "local-voice-logs")]
+#[cfg(voice_logs)]
 static VOICE_DEMANDS: std::sync::Mutex<Vec<(u64, crate::voice_log::Trace)>> =
     std::sync::Mutex::new(Vec::new());
 
-#[cfg(feature = "local-voice-logs")]
+#[cfg(voice_logs)]
 #[no_mangle]
 pub extern "C" fn e1_voice_demand_open() -> u64 {
     use std::sync::atomic::{AtomicU64, Ordering};
@@ -52,20 +52,20 @@ pub extern "C" fn e1_voice_demand_open() -> u64 {
     token
 }
 
-#[cfg(feature = "local-voice-logs")]
+#[cfg(voice_logs)]
 fn take_voice_demand(token: u64) -> Option<crate::voice_log::Trace> {
     let mut pending = VOICE_DEMANDS.lock().unwrap_or_else(|err| err.into_inner());
     let index = pending.iter().position(|&(id, _)| id == token)?;
     Some(pending.swap_remove(index).1)
 }
 
-#[cfg(feature = "local-voice-logs")]
+#[cfg(voice_logs)]
 #[no_mangle]
 pub extern "C" fn e1_voice_demand_discard(token: u64) {
     let _ = take_voice_demand(token);
 }
 
-#[cfg(feature = "local-voice-logs")]
+#[cfg(voice_logs)]
 #[no_mangle]
 pub extern "C" fn e1_voice_log_flush() {
     crate::voice_log::flush();
@@ -113,7 +113,7 @@ enum Request {
     MicStop,
     MicDemand {
         active: bool,
-        #[cfg(feature = "local-voice-logs")]
+        #[cfg(voice_logs)]
         #[serde(rename = "voiceDemandToken")]
         voice_demand_token: Option<u64>,
     },
@@ -221,7 +221,7 @@ impl Runtime {
             }
             MicStart => {
                 if self.keys.snapshot().active {
-                    #[cfg(feature = "local-voice-logs")]
+                    #[cfg(voice_logs)]
                     self.microphone.log_manual_start_rejected();
                     return Err("请用 E1 按键启动，或先关闭按键控制。".into());
                 }
@@ -232,17 +232,17 @@ impl Runtime {
             }
             MicDemand {
                 active,
-                #[cfg(feature = "local-voice-logs")]
+                #[cfg(voice_logs)]
                 voice_demand_token,
             } => {
-                #[cfg(feature = "local-voice-logs")]
+                #[cfg(voice_logs)]
                 self.microphone.consumer_demand_with_origin(
                     active,
                     voice_demand_token
                         .filter(|_| active)
                         .and_then(take_voice_demand),
                 )?;
-                #[cfg(not(feature = "local-voice-logs"))]
+                #[cfg(not(voice_logs))]
                 self.microphone.consumer_demand(active)?;
             }
             TrashRecording {
@@ -350,7 +350,7 @@ pub unsafe extern "C" fn e1_free(reply: *mut c_char) {
     }
 }
 
-#[cfg(all(test, feature = "local-voice-logs"))]
+#[cfg(all(test, voice_logs))]
 #[test]
 fn voice_demand_token_is_consumed_or_discarded_once() {
     let first = e1_voice_demand_open();
@@ -367,10 +367,10 @@ fn voice_demand_token_is_consumed_or_discarded_once() {
 
 #[cfg(test)]
 #[test]
-fn voice_demand_wire_token_is_only_accepted_by_the_local_build() {
+fn voice_demand_wire_token_is_only_accepted_in_debug() {
     let request = r#"{"action":"micDemand","active":true,"voiceDemandToken":42}"#;
     let decoded = serde_json::from_str::<Request>(request);
-    #[cfg(feature = "local-voice-logs")]
+    #[cfg(voice_logs)]
     assert!(matches!(
         decoded,
         Ok(Request::MicDemand {
@@ -378,7 +378,7 @@ fn voice_demand_wire_token_is_only_accepted_by_the_local_build() {
             voice_demand_token: Some(42),
         })
     ));
-    #[cfg(not(feature = "local-voice-logs"))]
+    #[cfg(not(voice_logs))]
     assert!(decoded.is_err());
     assert!(serde_json::from_str::<Request>(r#"{"action":"micDemand","active":true}"#).is_ok());
 }

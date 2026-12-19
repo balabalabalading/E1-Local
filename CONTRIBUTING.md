@@ -15,9 +15,11 @@
 ```sh
 desktop/macos/test-runtime.sh
 desktop/macos/test.sh --render
-desktop/macos/build.sh
+desktop/macos/build.sh --release
 E1_TEST_APP="$PWD/desktop/macos/target/release/E1 Local.app" python3.11 desktop/macos/Tests/test_release.py
 ```
+
+日常开发使用 `desktop/macos/build.sh`，默认生成含[本机语音日志](docs/native-macos.md#debug-语音日志)的 Debug 应用。发行验证必须显式选择 `--release`。
 
 ### CI 和本地验收范围
 
