@@ -318,7 +318,7 @@ struct VoiceSettings: View {
                 .toggleStyle(.switch)
                 .disabled(!model.followEnabled && !mic.selectedOutputAvailable)
             HelpText("开启后，当软件开始使用所选虚拟声卡收音时，E1 开始收音。软件停止使用后，E1 随之停止。")
-            HelpText("任何使用所选虚拟声卡作为麦克风的软件都可能触发 E1 收音。")
+            HelpText(VoiceInputCopy.microphoneScope)
             if model.followEnabled { LabeledContent("状态", value: model.followDetail) }
             if let a = mic.audio, a.droppedFrames > 0 || a.streamErrors > 0 {
                 HelpText("上次传输丢帧 \(a.droppedFrames)，设备错误 \(a.streamErrors)。")

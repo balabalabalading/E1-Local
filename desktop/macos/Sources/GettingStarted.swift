@@ -289,7 +289,9 @@ struct GettingStarted: View {
 
     @ViewBuilder private var voice: some View {
         PanelCard {
-            row(1, VoiceInputCopy.guideMicrophone, model.voiceSetupHint) { inputAction(page: .voice) }
+            row(1, VoiceInputCopy.guideMicrophone, model.voiceSetupHint + "\n" + VoiceInputCopy.microphoneScope) {
+                inputAction(page: .voice)
+            }
         }
         PanelCard {
             row(2, VoiceInputCopy.guideKeys,

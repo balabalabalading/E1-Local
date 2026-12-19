@@ -98,6 +98,7 @@ struct MenuPanel: View {
             inputRow(title: VoiceInputCopy.shortcut, detail: model.followDetail,
                      enabled: model.followEnabled, page: .voice, change: model.setFollow)
             Text(VoiceInputCopy.shortcutDetail).font(Theme.caption).foregroundStyle(.secondary)
+            HelpText(VoiceInputCopy.microphoneScope)
             if model.state?.microphone.selectedOutputAvailable != true {
                 Button("去选择虚拟声卡通道") { model.openSettings(.voice) }.buttonStyle(.link)
             }
