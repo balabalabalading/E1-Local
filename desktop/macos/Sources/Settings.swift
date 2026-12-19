@@ -314,7 +314,7 @@ struct VoiceSettings: View {
         }
         .task { await readInput() }
         PanelCard {
-            Toggle(VoiceInputCopy.shortcut, isOn: Binding(get: { model.followEnabled }, set: { model.setFollow($0) }))
+            Toggle(VoiceInputCopy.shortcut, isOn: Binding(get: { model.followEnabled }, set: model.setFollow))
                 .toggleStyle(.switch)
                 .disabled(!model.followEnabled && !mic.selectedOutputAvailable)
             HelpText("开启后待命；触发微信语音时传音，用完自动停止。待命时不采音。")
@@ -373,7 +373,7 @@ struct TransferSettings: View {
                 Button("更改…", action: model.chooseFolder).disabled(model.working)
             }
             Divider()
-            Toggle("自动同步新录音", isOn: Binding(get: { model.autoSync }, set: { model.automatic($0) }))
+            Toggle("自动同步新录音", isOn: Binding(get: { model.autoSync }, set: model.automatic))
                 .toggleStyle(.switch).disabled(!model.autoSync && (!model.connected || model.working))
             HelpText("开启后每分钟检查一次，只同步此后完成的录音；已有录音请在录音库手动选择。更换目录后需重新开启。")
         }

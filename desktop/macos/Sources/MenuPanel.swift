@@ -117,7 +117,7 @@ struct MenuPanel: View {
             }
             .buttonStyle(.plain).help("设置\(title)")
             Spacer(minLength: 0)
-            Toggle(title, isOn: Binding(get: { enabled }, set: { change($0) }))
+            Toggle(title, isOn: Binding(get: { enabled }, set: change))
                 .labelsHidden().toggleStyle(.switch)
                 .disabled(model.suspended || model.state?.usb.active == true)
                 .accessibilityValue(enabled ? "已打开，\(detail)" : "已关闭")

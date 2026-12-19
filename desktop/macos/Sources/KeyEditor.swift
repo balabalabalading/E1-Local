@@ -23,7 +23,7 @@ struct KeySettingsView: View {
             }
         }
         PanelCard(title: "按键接管") {
-            Toggle(VoiceInputCopy.guideKeys, isOn: Binding(get: { model.keysEnabled }, set: { model.setKeys($0) }))
+            Toggle(VoiceInputCopy.guideKeys, isOn: Binding(get: { model.keysEnabled }, set: model.setKeys))
                 .toggleStyle(.switch)
                 .disabled(!model.keysEnabled && (!keys.accessibilityGranted || model.state?.usb.active == true))
             HelpText("接管除锁屏键外的 E1 按键，原机按键功能会暂停。")
