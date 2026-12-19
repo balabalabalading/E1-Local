@@ -13,7 +13,7 @@ struct GuideProgress {
 enum GuidePage: String, CaseIterable {
     case connect, files, voice
     static let adbSteps = [(label: "MAC 地址", count: 8), (label: "SN 号", count: 3), (label: "MAC 地址", count: 2)]
-    static let lockNotice = "E1 锁屏后按键可能失效。请先唤醒 E1，等 Mac 重新接管侧键后再操作。"
+    static let lockNotice = "E1 锁屏后按键可能失效。请先唤醒 E1，等 Mac 重新接管 E1 按键后再操作。"
     static func start(paired: Bool) -> Self { paired ? .files : .connect }
     var number: Int {
         switch self {
@@ -96,7 +96,7 @@ extension Companion {
             return keysEnabled ? keysDetail : followDetail
         case .ready:
             if live { return "正在传音 · " + inputRoute }
-            if keysEnabled && state?.keys.listening == true { return "侧键已接管，请切换到微信输入法试说。" }
+            if keysEnabled && state?.keys.listening == true { return "E1 按键已接管，请切换到微信输入法试说。" }
             return "E1 已待命，请用微信输入法快捷键试说。"
         }
     }
@@ -293,7 +293,7 @@ struct GettingStarted: View {
         }
         PanelCard {
             row(2, VoiceInputCopy.guideKeys,
-                "录音与暂停键按一次开始，再按一次结束；MARK 键按住说话。") {
+                "开启后接管除锁屏键外的 E1 按键。录音与暂停键按一次开始，再按一次结束，MARK 键按住说话。") {
                 inputAction(page: .keys)
             }
         }

@@ -147,7 +147,7 @@ fn modifier_groups(shortcut: &Shortcut) -> u64 {
 fn valid(shortcut: &Shortcut) -> bool {
     let function = matches!(shortcut.key, 96..=101 | 103 | 109 | 111 | 118 | 120 | 122);
     if shortcut.modifiers.is_empty() {
-        return function || matches!(shortcut.key, 54 | 60..=63);
+        return function || shortcut.key == 63 || modifier_flag(shortcut.key).is_some();
     }
     let alphanumeric_or_space = matches!(shortcut.key,
         0..=9 | 11..=23 | 25..=26 | 28..=29 | 31..=32 | 34..=35 | 37..=38 | 40 | 45..=46 | 49);
@@ -387,7 +387,6 @@ mod tests {
             chord(9, &[]),
             chord(61, &[55]),
             chord(63, &[55]),
-            chord(59, &[]),
             chord(9, &[62, 59]),
             chord(9, &[55, 55]),
             chord(9, &[63]),
@@ -396,6 +395,55 @@ mod tests {
             chord(52, &[55]),
         ] {
             assert!(!valid(&invalid), "{invalid:?}");
+        }
+    }
+
+    #[test]
+    fn left_modifier_singles_preserve_shortcut_conflict_rules() {
+        for (left, right) in [(55, 54), (56, 60), (58, 61), (59, 62)] {
+            let shortcuts = VoiceShortcuts {
+                toggle: chord(left, &[]),
+                hold: chord(right, &[]),
+            };
+            assert_eq!(shortcuts.validate(), Ok(()), "single key {left}");
+            let duplicate = VoiceShortcuts {
+                toggle: chord(left, &[]),
+                hold: chord(left, &[]),
+            };
+            let opposite_side_chords = VoiceShortcuts {
+                toggle: chord(9, &[left]),
+                hold: chord(9, &[right]),
+            };
+            let conflict = Err("录音与暂停键和 MARK 键需要不同的快捷键。");
+            assert_eq!(duplicate.validate(), conflict);
+            assert_eq!(opposite_side_chords.validate(), conflict);
+            assert!(!valid(&chord(9, &[left, right])));
+        }
+    }
+
+    #[test]
+    fn left_modifier_singles_dispatch_flags_changed_with_side_specific_flags() {
+        for (key, flag) in [
+            (55, 0x100008),
+            (56, 0x020002),
+            (58, 0x080020),
+            (59, 0x040001),
+        ] {
+            let mut events = Vec::new();
+            let mut mapping = Mapping::new(|key, pressed, flags| {
+                events.push((key, super::super::shortcut_event_type(key, pressed), flags));
+                true
+            });
+            for code in [RECORD, MARK] {
+                let shortcuts = BTreeMap::from([(code, chord(key, &[]))]);
+                assert_eq!(mapping.event(code, 1, &shortcuts, || true), Ok(Some(code)));
+                assert_eq!(mapping.event(code, 0, &shortcuts, || true), Ok(None));
+            }
+            drop(mapping);
+            assert_eq!(
+                events,
+                [(key, 12, flag), (key, 12, 0), (key, 12, flag), (key, 12, 0)]
+            );
         }
     }
 

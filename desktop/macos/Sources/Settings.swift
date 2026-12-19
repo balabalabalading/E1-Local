@@ -111,7 +111,7 @@ extension Pane {
         switch self {
         case .device: "管理无线连接偏好、查看实际通道，通过 USB 配对或维护设备服务。"
         case .voice: "配置虚拟声卡通道，让 E1 在微信语音输入时自动传音。"
-        case .keys: "由 Mac 接管 E1 侧键，发送与微信输入法一致的语音快捷键。"
+        case .keys: "由 Mac 接管 E1 按键，发送与微信输入法一致的语音快捷键。"
         case .transfer: "管理保存目录、自动同步和 Mac 副本。"
         case .about: "版本信息、独立声明与开源许可。"
         }

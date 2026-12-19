@@ -20,8 +20,19 @@
     precondition(!bareLetter.isValidVoiceShortcut && !doubleCommand.isValidVoiceShortcut)
     precondition(!Shortcut(key: 63, modifiers: [55]).isValidVoiceShortcut)
     precondition(!Shortcut(key: 9, modifiers: [63]).isValidVoiceShortcut)
-    precondition(!Shortcut(key: 55, modifiers: []).isValidVoiceShortcut)
-    precondition(Shortcut(key: 62, modifiers: []).isValidVoiceShortcut)
+    let modifierPairs: [(left: UInt16, right: UInt16)] = [(55, 54), (56, 60), (58, 61), (59, 62)]
+    for (left, right) in modifierPairs {
+        let leftSingle = Shortcut(key: left, modifiers: [])
+        let rightSingle = Shortcut(key: right, modifiers: [])
+        precondition(leftSingle.isValidVoiceShortcut, "Expected single-key support for \(leftSingle.voiceLabel)")
+        precondition(rightSingle.isValidVoiceShortcut)
+        precondition(leftSingle.conflictsWithVoiceShortcut(leftSingle))
+        precondition(!leftSingle.conflictsWithVoiceShortcut(rightSingle))
+        precondition(Shortcut(key: 9, modifiers: [left]).conflictsWithVoiceShortcut(
+            Shortcut(key: 9, modifiers: [right])))
+        precondition(!Shortcut(key: 9, modifiers: [left, right]).isValidVoiceShortcut)
+    }
+    precondition(!Shortcut(key: 53, modifiers: []).isValidVoiceShortcut)
     precondition(Shortcut(key: 111, modifiers: []).voiceLabel == "F12")
     precondition(Shortcut(key: 49, modifiers: [60]).voiceLabel == "右 Shift + 空格")
     precondition(Shortcut(key: 122, modifiers: [55]).isValidVoiceShortcut)

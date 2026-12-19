@@ -1,6 +1,12 @@
 # E1 Local 原生 Mac 版验证记录
 
-## 2026-12-13 · 0.2.0-beta.2 构建 8
+## 2026-12-13 · v0.2.0-beta.2 公开预发布与 Apple 公证
+
+- 按白名单导出 190 个文件至公开仓库 `balabalabalading/E1-Local`。
+- 发布包使用 Apple Developer ID 签名并加盖可信时间戳。Apple Notarization Submission ID `3cf36c05-7498-41b7-ba20-5f6440109006` 返回 `Accepted`，`stapler` 装订与验证通过，`spctl` 返回 `accepted`，来源为 `Notarized Developer ID`。
+- 已公开发布 [v0.2.0-beta.2 预发布版](https://github.com/balabalabalading/E1-Local/releases/tag/v0.2.0-beta.2)，附件包含 Apple Silicon 的 DMG 与 `SHA256SUMS`。DMG 的 SHA-256 为 `f42f342456880c501d3a94bfdc6d880acd036f1b334d7680883de3e8400f31bb`。
+
+## 2026-12-13 · 0.2.0-beta.2 构建 8（公证前本地验证）
 
 - 录音与暂停键每次按下发送一组完整快捷键，MARK 按下时保持、松开或断线时释放。在隔离的首次启动目录中，经 Swift、C 和 Rust 保存两组自定义快捷键，重启后读回，再恢复默认值并再次启动验证。全程未接管实际按键、启动麦克风或修改微信输入法。
 - 在构建 7 上用单独的实机程序各测一次约 2 秒的传音，限定通道后核对实际传输方式。Wi-Fi 和蓝牙均传到 48 kHz 的 BlackHole 2ch，首批音频分别用时 269 和 160 毫秒，停止确认 244 和 755 毫秒。两次都有非零音频，未报告丢帧或设备错误，缓冲不足时分别补了 1,344 和 8,917 个输出帧。未调用微信快捷键。数据只覆盖短时链路，无法推算识别、文字整理、上屏或长时间使用的表现。

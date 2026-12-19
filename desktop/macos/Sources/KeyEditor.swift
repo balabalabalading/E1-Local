@@ -13,7 +13,7 @@ struct KeySettingsView: View {
             PanelCard {
                 Label("需要「辅助功能」权限才能发送快捷键", systemImage: "exclamationmark.triangle.fill")
                     .font(Theme.heading).foregroundStyle(.orange)
-                HelpText("允许 E1 Local 模拟按下微信输入法快捷键后，E1 侧键才能触发语音输入。")
+                HelpText("允许 E1 Local 模拟按下微信输入法快捷键后，E1 按键才能触发语音输入。")
                 HStack {
                     Button("申请权限…") { AccessCheck.requestAccessibility() }
                         .buttonStyle(.borderedProminent)
@@ -22,11 +22,11 @@ struct KeySettingsView: View {
                 }
             }
         }
-        PanelCard(title: "侧键接管") {
+        PanelCard(title: "按键接管") {
             Toggle(VoiceInputCopy.guideKeys, isOn: Binding(get: { model.keysEnabled }, set: model.setKeys))
                 .toggleStyle(.switch)
                 .disabled(!model.keysEnabled && (!keys.accessibilityGranted || model.state?.usb.active == true))
-            HelpText("接管后，侧键触发下方的微信快捷键，其他侧键的原机功能也可能暂停。")
+            HelpText("接管除锁屏键外的 E1 按键，原机按键功能会暂停。")
             if !model.paired {
                 Button("连接 E1…") { model.showGuide(at: .connect) }
             }
