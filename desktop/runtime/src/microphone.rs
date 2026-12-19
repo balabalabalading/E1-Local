@@ -144,22 +144,23 @@ pub enum InputOwner {
 }
 
 #[cfg(feature = "local-voice-logs")]
-fn request_trace(owner: InputOwner) -> Trace {
-    let trace = Trace::new();
-    trace.emit(
-        "mic_request",
-        match owner {
-            InputOwner::Manual => "manual",
-            InputOwner::Keys => "keys",
-            InputOwner::Consumer => "consumer",
-        },
-    );
-    trace
+fn request_trace(owner: InputOwner, origin: Option<Trace>) -> Trace {
+    let detail = match owner {
+        InputOwner::Manual => "manual",
+        InputOwner::Keys => "keys",
+        InputOwner::Consumer => "consumer",
+    };
+    match origin {
+        Some(trace) => trace.request(detail),
+        None => Trace::new().request_only(detail),
+    }
 }
 
 #[cfg(feature = "local-voice-logs")]
 fn log_capture(trace: Trace, event: DiagnosticEvent) {
     let (event, detail) = match event {
+        DiagnosticEvent::Health(window) => return trace.health(window),
+        DiagnosticEvent::Summary(summary) => return trace.summary(summary),
         DiagnosticEvent::OutputReady => ("mic_output", "ready"),
         DiagnosticEvent::Running => ("mic_running", "ready"),
         DiagnosticEvent::FirstFrame => ("mic_first_frame", "accepted"),
@@ -497,9 +498,21 @@ impl MicrophoneManager {
     }
     #[cfg(feature = "local-voice-logs")]
     pub(crate) fn log_manual_start_rejected(&self) {
-        request_trace(InputOwner::Manual).emit("mic_end", "keys_active");
+        request_trace(InputOwner::Manual, None).emit("mic_end", "keys_active");
     }
+    #[cfg(any(test, not(feature = "local-voice-logs")))]
     pub(crate) fn consumer_demand(&self, active: bool) -> Result<(), String> {
+        self.consumer_demand_with_origin(
+            active,
+            #[cfg(feature = "local-voice-logs")]
+            None,
+        )
+    }
+    pub(crate) fn consumer_demand_with_origin(
+        &self,
+        active: bool,
+        #[cfg(feature = "local-voice-logs")] origin: Option<Trace>,
+    ) -> Result<(), String> {
         // A key can cause WeType to acquire the input. Its matching close
         // must never stop a session owned by the physical key (or vice versa).
         if !active {
@@ -514,30 +527,47 @@ impl MicrophoneManager {
             {
                 #[cfg(feature = "local-voice-logs")]
                 if !inner.next_consumer {
-                    let trace = request_trace(InputOwner::Consumer);
+                    let trace = request_trace(InputOwner::Consumer, origin);
                     trace.emit("mic_queued", "consumer");
                     inner.queued_trace = Some(trace);
                 }
                 inner.next_consumer = true;
             } else {
                 #[cfg(feature = "local-voice-logs")]
-                request_trace(InputOwner::Consumer).emit("mic_end", "already_active");
+                request_trace(InputOwner::Consumer, origin).emit("mic_end", "already_active");
             }
             return Ok(());
         }
-        self.begin(inner, InputOwner::Consumer).map(|_| ())
+        self.begin(
+            inner,
+            InputOwner::Consumer,
+            #[cfg(feature = "local-voice-logs")]
+            origin,
+        )
+        .map(|_| ())
     }
     pub(crate) fn start_for(&self, owner: InputOwner) -> Result<MicSnapshot, String> {
         let inner = self.inner.lock().unwrap_or_else(|error| error.into_inner());
-        self.begin(inner, owner)
+        self.begin(
+            inner,
+            owner,
+            #[cfg(feature = "local-voice-logs")]
+            None,
+        )
+    }
+    #[cfg(feature = "local-voice-logs")]
+    pub(crate) fn start_for_key(&self, origin: Trace) -> Result<MicSnapshot, String> {
+        let inner = self.inner.lock().unwrap_or_else(|error| error.into_inner());
+        self.begin(inner, InputOwner::Keys, Some(origin))
     }
     fn begin(
         &self,
         mut inner: std::sync::MutexGuard<'_, Inner>,
         owner: InputOwner,
+        #[cfg(feature = "local-voice-logs")] origin: Option<Trace>,
     ) -> Result<MicSnapshot, String> {
         #[cfg(feature = "local-voice-logs")]
-        let trace = request_trace(owner);
+        let trace = request_trace(owner, origin);
         let id = inner
             .snapshot
             .selected_output_id
@@ -636,6 +666,7 @@ impl MicrophoneManager {
         let mut inner = self.inner.lock().unwrap_or_else(|error| error.into_inner());
         #[cfg(feature = "local-voice-logs")]
         if let Some(trace) = inner.trace.take() {
+            trace.unstarted_summary();
             trace.emit("mic_end", reason);
         }
         inner.snapshot.phase = if cancelled { "stopped" } else { "failed" };
@@ -664,7 +695,7 @@ impl MicrophoneManager {
                 let trace = inner
                     .queued_trace
                     .take()
-                    .unwrap_or_else(|| request_trace(InputOwner::Consumer));
+                    .unwrap_or_else(|| request_trace(InputOwner::Consumer, None));
                 let _ = self.launch(
                     inner,
                     InputOwner::Consumer,
@@ -927,7 +958,7 @@ impl MicrophoneManager {
             #[cfg(feature = "local-voice-logs")]
             if inner.snapshot.phase != "stopping" {
                 if let Some(trace) = inner.trace {
-                    trace.emit("mic_stop", stop_kind(_mode));
+                    inner.trace = Some(trace.stopping(stop_kind(_mode)));
                 }
             }
             inner.snapshot.phase = "stopping";

@@ -25,7 +25,11 @@ E1_TEST_APP="$PWD/desktop/macos/target/release/E1 Local.app" python3.11 desktop/
 
 在本机开发或验证语音交互时，运行 `desktop/macos/build-local-voice.sh`。产物为 `desktop/macos/target/local-voice/E1 Local (Voice Logs).app`，使用临时签名。事件以 JSONL 保存在本机 `~/Library/Logs/E1LocalVoice/`，每次写入时按小时分段清理，最多保留 7 天，合计上限 10 MB。日志不会上传。请在退出普通版本后运行个人构建，避免两个进程同时处理输入。
 
-按 `at_ms` 对照按键操作、输入法占用变化和采音事件。同一次按键操作或采音请求内的事件共用随机 `trace_id`，`elapsed_ms` 表示相对该操作或请求开始的毫秒数。各环节独立编号，时间相邻不能证明触发关系。写入失败或队列已满时可能缺少事件。
+按随机 `trace_id` 串联一次请求。直接采音从软件接受按键启动意图算起，输入法从观察到有效占用请求算起。查看 `mic_first_frame` 的 `trigger_ms` 可得到该起点到输出端接受首帧的时间，`elapsed_ms` 则从采音请求算起。无可靠上游时省略 `trigger_ms`。快捷键转发单独编号，不能仅凭 `at_ms` 相邻推断因果。按手动、按键、输入法分别标记进程内首次请求（`attempt=first`）和后续请求，预热命中另看 `mic_prepare`。
+
+采音控制器启动后每 10 秒记录一次 `mic_health`。查看 `metrics` 中的实际窗口毫秒数 `window_ms`、接收的输入帧数 `input_frames`、输出丢帧数 `dropped_frames`、流错误数 `stream_errors`、最大收帧间隔 `max_frame_gap_ms` 和停顿次数 `stalls`。首帧后连续至少 1 秒未接受新音频计一次停顿，同一次停顿跨窗口不重复计数。窗口可显示仍在延长的间隔。长会话和静音本身不算停顿。
+
+`mic_summary` 汇总整次采音，不能和窗口增量相加。`capture_ms` 从接受首帧到首次请求停止或采音结束，尾部排空的帧只计入总帧数。`stop_ms` 从停止请求到本地释放，远端确认另看 `mic_remote_stop`。缺少起点或终点时省略对应耗时。准备失败或取消标为 `unstarted`，未进入采音的拒绝和排队撤销看 `mic_end`。写入失败或队列已满时可能缺少事件。
 
 普通构建和发行包在编译时排除语音诊断实现。发行检查会拒绝包含个人诊断代码的可执行文件。
 

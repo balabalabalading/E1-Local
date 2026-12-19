@@ -463,12 +463,16 @@ impl KeyManager {
                 })
                 .map_err(|_| "无法启动按键读取。")?;
             let warm = settings.bindings.values().any(|a| is_audio(*a));
-            let begin = |key| {
+            let begin = |press: CapturePress| {
                 if cancel.load(Ordering::Acquire) {
                     return None;
                 }
-                match self.mic.start_for(InputOwner::Keys) {
-                    Ok(_) => Some(key),
+                #[cfg(feature = "local-voice-logs")]
+                let result = self.mic.start_for_key(press.origin);
+                #[cfg(not(feature = "local-voice-logs"))]
+                let result = self.mic.start_for(InputOwner::Keys);
+                match result {
+                    Ok(_) => Some(press.binding),
                     Err(message) => {
                         self.inner.lock().unwrap().snapshot.message = message;
                         crate::input_changed();
@@ -556,7 +560,7 @@ impl KeyManager {
                     Intent::Start => {
                         let current = self.mic.snapshot();
                         if !current.active && !draining {
-                            held = begin((code, action));
+                            held = begin(CapturePress::new((code, action)));
                         } else {
                             pending.queue(
                                 (code, action),
@@ -624,13 +628,33 @@ impl KeyManager {
         crate::input_changed();
     }
 }
+struct CapturePress {
+    binding: (u16, Action),
+    #[cfg(feature = "local-voice-logs")]
+    origin: crate::voice_log::Trace,
+}
+
+impl CapturePress {
+    fn new(binding: (u16, Action)) -> Self {
+        Self {
+            binding,
+            #[cfg(feature = "local-voice-logs")]
+            origin: {
+                let trace = crate::voice_log::Trace::new();
+                trace.emit("input_trigger", "keys");
+                trace
+            },
+        }
+    }
+}
+
 // A fresh press is allowed to wait for our own previous stop ACK only. Never
 // queue behind another owner, a lost connection, or an unconfirmed stop.
 #[derive(Default)]
-struct PendingPress(Option<((u16, Action), std::time::Instant)>);
+struct PendingPress(Option<(CapturePress, std::time::Instant)>);
 impl PendingPress {
     fn binding(&self) -> Option<(u16, Action)> {
-        self.0.map(|(key, _)| key)
+        self.0.as_ref().map(|(press, _)| press.binding)
     }
     fn cancel(&mut self) {
         self.0 = None;
@@ -643,7 +667,7 @@ impl PendingPress {
         now: std::time::Instant,
     ) {
         if owner == Some(InputOwner::Keys) && phase == "stopping" {
-            self.0 = Some((key, now + Duration::from_millis(2400)));
+            self.0 = Some((CapturePress::new(key), now + Duration::from_millis(2400)));
         }
     }
     fn poll(
@@ -651,13 +675,13 @@ impl PendingPress {
         owner: Option<InputOwner>,
         phase: &str,
         now: std::time::Instant,
-    ) -> Option<(u16, Action)> {
-        let (key, deadline) = self.0?;
+    ) -> Option<CapturePress> {
+        let deadline = self.0.as_ref()?.1;
         if now < deadline && owner == Some(InputOwner::Keys) && phase == "stopping" {
             return None;
         }
-        self.cancel();
-        (now < deadline && owner.is_none() && phase == "stopped").then_some(key)
+        let (press, _) = self.0.take()?;
+        (now < deadline && owner.is_none() && phase == "stopped").then_some(press)
     }
 }
 
@@ -1209,12 +1233,23 @@ mod press_tests {
         let phase = "stopping";
         next.queue((4, Action::HoldVoice), keys, phase, start);
         assert_eq!(next.binding(), Some((4, Action::HoldVoice)));
-        assert_eq!(next.poll(keys, phase, start), None);
         assert_eq!(
-            next.poll(None, "stopped", start + Duration::from_millis(800)),
-            Some((4, Action::HoldVoice))
+            next.poll(keys, phase, start).map(|press| press.binding),
+            None
         );
-        assert_eq!(next.poll(None, "stopped", start), None);
+        let press = next
+            .poll(None, "stopped", start + Duration::from_millis(800))
+            .unwrap();
+        assert_eq!(press.binding, (4, Action::HoldVoice));
+        #[cfg(feature = "local-voice-logs")]
+        assert_eq!(
+            crate::voice_log::events(press.origin),
+            [("input_trigger", "keys")]
+        );
+        assert_eq!(
+            next.poll(None, "stopped", start).map(|press| press.binding),
+            None
+        );
         for action in [Action::PushToTalk, Action::TapVoice, Action::Microphone] {
             let mut down = BTreeSet::new();
             assert_eq!(intent(mode, &mut down, 3, 1, action, None), Intent::Start);
@@ -1230,18 +1265,25 @@ mod press_tests {
                 );
             }
             next.cancel();
-            assert_eq!(next.poll(None, "stopped", start), None);
+            assert_eq!(
+                next.poll(None, "stopped", start).map(|press| press.binding),
+                None
+            );
         }
         for owner in [Some(InputOwner::Consumer), Some(InputOwner::Manual)] {
             next.queue((4, Action::HoldVoice), owner, phase, start);
             assert_eq!(next.binding(), None);
         }
         next.queue((4, Action::HoldVoice), keys, phase, start);
-        assert_eq!(next.poll(None, "failed", start), None);
+        assert_eq!(
+            next.poll(None, "failed", start).map(|press| press.binding),
+            None
+        );
         assert_eq!(next.binding(), None);
         next.queue((4, Action::HoldVoice), keys, phase, start);
         assert_eq!(
-            next.poll(None, "stopped", start + Duration::from_secs(3)),
+            next.poll(None, "stopped", start + Duration::from_secs(3))
+                .map(|press| press.binding),
             None
         );
         assert_eq!(next.binding(), None);

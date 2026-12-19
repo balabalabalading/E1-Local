@@ -11,6 +11,13 @@ use std::sync::{
 use std::thread;
 use std::time::{Duration, Instant};
 
+#[cfg(feature = "local-voice-logs")]
+mod health;
+#[cfg(feature = "local-voice-logs")]
+use health::HealthTracker;
+#[cfg(feature = "local-voice-logs")]
+pub use health::{CaptureHealth, CaptureSummary};
+
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Error {
     Busy,
@@ -138,6 +145,8 @@ pub enum DiagnosticEvent {
     OutputReady,
     Running,
     FirstFrame,
+    Health(CaptureHealth),
+    Summary(CaptureSummary),
     StopRequested(StopMode),
     LocalFinished,
     RemotePending,
@@ -159,6 +168,8 @@ struct State {
     remote: RemoteStop,
     #[cfg(feature = "local-voice-logs")]
     diagnostic_running: bool,
+    #[cfg(feature = "local-voice-logs")]
+    health: Option<HealthTracker>,
     #[cfg(feature = "local-voice-logs")]
     diagnostic_failure: Option<SessionResult>,
 }
@@ -191,6 +202,10 @@ impl Shared {
                 #[cfg(feature = "local-voice-logs")]
                 diagnostic_running: false,
                 #[cfg(feature = "local-voice-logs")]
+                health: diagnostics
+                    .as_ref()
+                    .map(|_| HealthTracker::new(Instant::now())),
+                #[cfg(feature = "local-voice-logs")]
                 diagnostic_failure: None,
             }),
             changed: Condvar::new(),
@@ -204,6 +219,39 @@ impl Shared {
     fn emit(&self, event: DiagnosticEvent) {
         if let Some(observe) = &self.diagnostics {
             observe(event);
+        }
+    }
+    #[cfg(feature = "local-voice-logs")]
+    fn watch_health(&self, interval: Duration) {
+        let mut deadline = Instant::now() + interval;
+        let mut state = self.state.lock().unwrap();
+        while state.health.as_ref().is_some_and(HealthTracker::observing) {
+            let now = Instant::now();
+            if now >= deadline {
+                let stats = state.sink.as_ref().and_then(|sink| sink.stats());
+                let health = state.health.as_mut().unwrap().sample(now, stats);
+                self.emit(DiagnosticEvent::Health(health));
+                deadline = now + interval;
+            } else {
+                (state, _) = self.changed.wait_timeout(state, deadline - now).unwrap();
+            }
+        }
+    }
+    #[cfg(feature = "local-voice-logs")]
+    fn frame_accepted(&self, bytes: usize) {
+        if self.diagnostics.is_some() {
+            if let Some(health) = &mut self.state.lock().unwrap().health {
+                health.accepted(Instant::now(), (bytes / 2) as u64);
+            }
+        }
+    }
+    #[cfg(feature = "local-voice-logs")]
+    fn end_capture_observation(&self) {
+        if self.diagnostics.is_some() {
+            if let Some(health) = &mut self.state.lock().unwrap().health {
+                health.end_capture(Instant::now());
+                self.changed.notify_all();
+            }
         }
     }
     fn snapshot(&self) -> Snapshot {
@@ -222,6 +270,17 @@ impl Shared {
     }
     fn finalize(&self, s: &mut State) {
         if s.worker_done {
+            #[cfg(feature = "local-voice-logs")]
+            if let Some(health) = s.health.take() {
+                let stats = s.sink.as_ref().and_then(|sink| sink.stats());
+                let mut summary = health.finish(Instant::now(), stats);
+                // Opening can expire while the driver still owns the output.
+                // Only a completed sink has an observed local release.
+                if s.sink.is_none() {
+                    summary.stop_ms = None;
+                }
+                self.emit(DiagnosticEvent::Summary(summary));
+            }
             #[cfg(feature = "local-voice-logs")]
             let terminal_before = s.phase.terminal();
             s.phase = if matches!(s.remote, RemoteStop::Pending) {
@@ -277,6 +336,10 @@ impl Shared {
         let mut s = self.state.lock().unwrap();
         if s.phase.terminal() {
             return;
+        }
+        #[cfg(feature = "local-voice-logs")]
+        if let Some(health) = &mut s.health {
+            health.request_stop(Instant::now());
         }
         if s.phase != Phase::Stopping || mode == StopMode::Immediate {
             #[cfg(feature = "local-voice-logs")]
@@ -435,6 +498,13 @@ impl Microphone {
                 }
             })
             .map_err(|e| Error::Worker(e.to_string()))?;
+        #[cfg(feature = "local-voice-logs")]
+        if shared.diagnostics.is_some() {
+            let monitor = shared.clone();
+            let _ = thread::Builder::new()
+                .name("e1-mic-health".into())
+                .spawn(move || monitor.watch_health(Duration::from_secs(10)));
+        }
         *current = Some(shared);
         Ok(())
     }
@@ -657,6 +727,8 @@ fn run(shared: &Arc<Shared>, network: &Arc<dyn Network>, sinks: &Arc<dyn SinkFac
                         break;
                     }
                     #[cfg(feature = "local-voice-logs")]
+                    shared.frame_accepted(complete);
+                    #[cfg(feature = "local-voice-logs")]
                     if first_frame {
                         first_frame = false;
                         shared.emit(DiagnosticEvent::FirstFrame);
@@ -677,6 +749,8 @@ fn run(shared: &Arc<Shared>, network: &Arc<dyn Network>, sinks: &Arc<dyn SinkFac
             }
         }
     }
+    #[cfg(feature = "local-voice-logs")]
+    shared.end_capture_observation();
     capture.control().close();
     drop(capture);
     stop_remote(shared, network);
@@ -821,6 +895,39 @@ impl Sink for NativeSink {
 mod tests {
     use super::*;
     use std::sync::{Barrier, mpsc};
+
+    #[cfg(feature = "local-voice-logs")]
+    #[test]
+    fn observer_reports_with_no_capture_progress_and_stops_after_completion() {
+        let (tx, rx) = mpsc::channel();
+        let shared = Arc::new(Shared::with_observer(Some(Box::new(move |event| {
+            tx.send(event).unwrap();
+        }))));
+        let monitor = shared.clone();
+        let observer = thread::spawn(move || monitor.watch_health(Duration::from_millis(5)));
+        let row = rx.recv_timeout(Duration::from_secs(2));
+        shared.done(None);
+        observer.join().unwrap();
+
+        assert!(matches!(
+            row,
+            Ok(DiagnosticEvent::Health(CaptureHealth {
+                input_frames: 0,
+                max_frame_gap_ms: 0,
+                stalls: 0,
+                ..
+            }))
+        ));
+        let remaining: Vec<_> = rx.try_iter().collect();
+        assert!(matches!(
+            remaining.as_slice(),
+            [
+                ..,
+                DiagnosticEvent::Summary(_),
+                DiagnosticEvent::Finished(SessionResult::Cancelled)
+            ]
+        ));
+    }
 
     struct PendingStop {
         called: mpsc::Sender<()>,
