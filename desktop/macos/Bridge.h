@@ -11,7 +11,7 @@ void e1_free(char *reply);
 // asynchronously and never call e1_call on the notifying worker thread.
 typedef void (*E1InputObserver)(void);
 void e1_observe_input(E1InputObserver callback);
-// These symbols are linked only by the explicitly enabled local voice build.
+// These symbols are linked only by Debug builds.
 void e1_voice_input_log(uint8_t event);
 uint64_t e1_voice_demand_open(void);
 void e1_voice_demand_discard(uint64_t token);

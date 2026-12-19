@@ -403,7 +403,7 @@ impl KeyManager {
             let mut mapping = voice_shortcuts::Mapping::new(keyboard::emit);
             while !cancel.load(Ordering::Acquire) {
                 let event = stream.next_event().map_err(|_| {
-                    #[cfg(feature = "local-voice-logs")]
+                    #[cfg(voice_logs)]
                     mapping.stream_ended(cancel.load(Ordering::Acquire));
                     "按键连接已断开，映射已停止。"
                 })?;
@@ -467,9 +467,9 @@ impl KeyManager {
                 if cancel.load(Ordering::Acquire) {
                     return None;
                 }
-                #[cfg(feature = "local-voice-logs")]
+                #[cfg(voice_logs)]
                 let result = self.mic.start_for_key(press.origin);
-                #[cfg(not(feature = "local-voice-logs"))]
+                #[cfg(not(voice_logs))]
                 let result = self.mic.start_for(InputOwner::Keys);
                 match result {
                     Ok(_) => Some(press.binding),
@@ -630,7 +630,7 @@ impl KeyManager {
 }
 struct CapturePress {
     binding: (u16, Action),
-    #[cfg(feature = "local-voice-logs")]
+    #[cfg(voice_logs)]
     origin: crate::voice_log::Trace,
 }
 
@@ -638,7 +638,7 @@ impl CapturePress {
     fn new(binding: (u16, Action)) -> Self {
         Self {
             binding,
-            #[cfg(feature = "local-voice-logs")]
+            #[cfg(voice_logs)]
             origin: {
                 let trace = crate::voice_log::Trace::new();
                 trace.emit("input_trigger", "keys");
@@ -1241,7 +1241,7 @@ mod press_tests {
             .poll(None, "stopped", start + Duration::from_millis(800))
             .unwrap();
         assert_eq!(press.binding, (4, Action::HoldVoice));
-        #[cfg(feature = "local-voice-logs")]
+        #[cfg(voice_logs)]
         assert_eq!(
             crate::voice_log::events(press.origin),
             [("input_trigger", "keys")]

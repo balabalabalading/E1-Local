@@ -10,20 +10,25 @@
 rustup toolchain install 1.95.0 --profile minimal --component rust-docs
 export RUSTUP_TOOLCHAIN=1.95.0
 desktop/macos/build.sh
+desktop/macos/build.sh --release
 desktop/macos/test.sh --render --build-hardware
 desktop/macos/test-runtime.sh
 E1_TEST_APP="$PWD/desktop/macos/target/release/E1 Local.app" python3.11 desktop/macos/Tests/test_release.py
 ```
 
-应用位于 `desktop/macos/target/release/E1 Local.app`。脚本默认临时签名。若本机已有签名身份，可通过 `E1_SIGN_IDENTITY` 传入。构建应用会嵌入已校验的 ARM 设备服务，不连接、不安装到录音笔。使用 `--build-hardware` 会额外生成手动调用的硬件验证工具。
+日常开发运行 `desktop/macos/build.sh`，默认生成 Debug 应用。退出其他 E1 Local 实例后，运行 `open "desktop/macos/target/debug/E1 Local.app"` 即可启动，无需安装或打包。Debug 使用临时签名，保留调试符号。
+
+发行验证使用 `desktop/macos/build.sh --release`，应用位于 `desktop/macos/target/release/E1 Local.app`。Release 默认临时签名，可通过 `E1_SIGN_IDENTITY` 指定本机签名身份。构建应用会嵌入已校验的 ARM 设备服务，不连接、不安装到录音笔。使用 `--build-hardware` 会额外生成手动调用的硬件验证工具。
 
 需要复核设备程序时，安装 Rust 的 `aarch64-unknown-linux-musl` 目标，并将 `E1_ZIG` 设为已核对来源的 Zig 0.15.2 可执行文件绝对路径。运行 `sh device/e1_wifi_agent/build-tls-macos.sh`。脚本只构建候选文件，不会更新录音笔。编译器、构建目录和路径映射参数都会影响输出，不能假设不同机器的摘要相同。仓库内设备程序的固定摘要与流程见[设备程序说明](../device/service/vendor/README.md)。
 
 构建自动包含[许可和对应源码](third-party-native.md)。本地验收镜像使用 `E1_SIGN_IDENTITY` 指定 Developer ID Application 证书指纹，并运行 `desktop/macos/package-local.sh 路径`。路径必须尚未创建。脚本会核对签名、只读挂载、核验包内资源并生成 SHA-256。该入口仅用于本地签名，不启用可信时间戳，不提交 Apple 公证或公开分发。
 
-### 个人语音诊断构建
+### Debug 语音日志
 
-在本机开发或验证语音交互时，运行 `desktop/macos/build-local-voice.sh`。产物为 `desktop/macos/target/local-voice/E1 Local (Voice Logs).app`，使用临时签名。事件以 JSONL 保存在本机 `~/Library/Logs/E1LocalVoice/`，每次写入时按小时分段清理，最多保留 7 天，合计上限 10 MB。日志不会上传。请在退出普通版本后运行个人构建，避免两个进程同时处理输入。
+Debug 默认记录本机语音事件，无需额外开关。使用微信输入法的键盘快捷键时，确认「微信语音输入快捷键」已开启，输入法与 E1 选择同一虚拟声卡通道。完成一次语音输入后再检查日志，仅启动应用不一定生成事件。E1 通过实体按键发送快捷键时才需要辅助功能授权。
+
+事件以 JSONL 保存在本机 `~/Library/Logs/E1LocalVoice/`，每次写入时按小时分段清理，最多保留 7 天，合计上限 10 MB。日志不会上传。请在退出普通版本后运行个人构建，避免两个进程同时处理输入。
 
 按随机 `trace_id` 串联一次请求。直接采音从软件接受按键启动意图算起，输入法从观察到有效占用请求算起。查看 `mic_first_frame` 的 `trigger_ms` 可得到该起点到输出端接受首帧的时间，`elapsed_ms` 则从采音请求算起。无可靠上游时省略 `trigger_ms`。快捷键转发单独编号，不能仅凭 `at_ms` 相邻推断因果。按手动、按键、输入法分别标记进程内首次请求（`attempt=first`）和后续请求，预热命中另看 `mic_prepare`。
 
@@ -31,7 +36,7 @@ E1_TEST_APP="$PWD/desktop/macos/target/release/E1 Local.app" python3.11 desktop/
 
 `mic_summary` 汇总整次采音，不能和窗口增量相加。`stream_errors` 是采音输入中断次数 `input_interruptions` 与输出流错误数 `output_stream_errors` 之和。输入流意外结束会终止采音，只在摘要计一次，和 `mic_end=stream_interrupted` 指同一事件。主动停止及连接建立失败不计为输入中断。`capture_ms` 从接受首帧到首次请求停止或采音结束，尾部排空的帧只计入总帧数。`stop_ms` 从停止请求到本地释放，远端确认另看 `mic_remote_stop`。缺少起点或终点时省略对应耗时。准备失败或取消标为 `unstarted`，未进入采音的拒绝和排队撤销看 `mic_end`。写入失败或队列已满时可能缺少事件。
 
-普通构建和发行包在编译时排除语音诊断实现。发行检查会拒绝包含个人诊断代码的可执行文件。
+Release 在编译时排除 Swift 与 Rust 的语音日志实现，不读写上述日志。构建脚本在签名前检查日志标记，发行检查还会拒绝误用 Debug 产物。
 
 ## 首次打开
 

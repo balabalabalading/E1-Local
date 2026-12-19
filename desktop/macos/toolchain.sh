@@ -8,10 +8,6 @@ case "$(uname -m)" in
 esac
 host=desktop/macos
 out="$PWD/$host/target"
-if [[ "${1:-}" == --local-voice-logs ]]; then
-    out="$out/local-voice"
-    CARGO_TARGET_DIR="$out/cargo"
-fi
 mkdir -p "$out" "$out/modules"
 export MACOSX_DEPLOYMENT_TARGET=14.0
 export CARGO_TARGET_DIR="${CARGO_TARGET_DIR:-$out/cargo}"
@@ -22,8 +18,8 @@ CARGO_TARGET_DIR=$(cd "$CARGO_TARGET_DIR" && pwd -P)
 export CARGO_PROFILE_RELEASE_STRIP=none
 export RUSTFLAGS="--remap-path-prefix=$HOME=home --remap-path-prefix=$HOME/.cargo=cargo --remap-path-prefix=$PWD=e1-local --remap-path-prefix=$CARGO_TARGET_DIR=target"
 swift=(xcrun swiftc -swift-version 6 -parse-as-library -target "$swift_target"
-       -module-cache-path "$out/modules" -import-objc-header "$host/Bridge.h"
-       -debug-prefix-map "$PWD=e1-local" -debug-prefix-map "$HOME=home")
+       -module-cache-path "$out/modules" -import-objc-header "$host/Bridge.h")
+swift_release_paths=(-debug-prefix-map "$PWD=e1-local" -debug-prefix-map "$HOME=home")
 libs=(-le1_runtime -framework IOBluetooth -framework IOKit -framework AudioToolbox
       -framework CoreAudio -framework CoreFoundation -framework ApplicationServices
       -framework CoreGraphics -framework Foundation -liconv -lobjc)

@@ -36,7 +36,7 @@ def selected(name):
     path = PurePosixPath(name)
     if path.is_absolute() or '..' in path.parts or str(path) != name:
         return False
-    if name in DOCUMENTS or name in BUG_TEMPLATES or name == AGENT:
+    if name in DOCUMENTS or name in BUG_TEMPLATES or name in (AGENT, 'desktop/voice-profile.rs'):
         return True
     if any(part.startswith('.') or part in {'target', 'node_modules'} for part in path.parts):
         return False
@@ -99,6 +99,10 @@ def read_commit(revision):
             files[name] = data
             modes[name] = int(mode, 8)
     missing = (DOCUMENTS | {AGENT, 'desktop/macos/Sources/App.swift', 'desktop/runtime/Cargo.lock'}) - set(files)
+    for crate in ('microphone', 'runtime'):
+        manifest = files.get(f'desktop/{crate}/Cargo.toml', b'')
+        if b'../voice-profile.rs' in manifest and 'desktop/voice-profile.rs' not in files:
+            missing.add('desktop/voice-profile.rs')
     if missing:
         raise ValueError(f'Missing source files: {sorted(missing)}')
     if not BUG_TEMPLATES.intersection(files):

@@ -49,7 +49,7 @@ jobs:
         run: desktop/macos/test-runtime.sh --ci
       - name: Ad hoc build and package contents
         run: |
-          desktop/macos/build.sh
+          desktop/macos/build.sh --release
           export E1_TEST_APP="$PWD/desktop/macos/target/release/E1 Local.app"
           codesign --verify --strict "$E1_TEST_APP"
           python3 desktop/macos/Tests/test_release.py

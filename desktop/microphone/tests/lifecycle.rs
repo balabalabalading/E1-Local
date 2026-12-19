@@ -734,7 +734,7 @@ fn phase_observer_sleeps_until_a_transition_and_cannot_miss_a_prior_stop() {
     wait(&m, Phase::Stopped);
 }
 
-#[cfg(feature = "local-voice-logs")]
+#[cfg(voice_logs)]
 #[test]
 fn diagnostic_events_observe_first_complete_frame_and_terminal_cleanup() {
     use e1_microphone::{DiagnosticEvent, SessionResult};
@@ -782,7 +782,7 @@ fn diagnostic_events_observe_first_complete_frame_and_terminal_cleanup() {
     );
 }
 
-#[cfg(feature = "local-voice-logs")]
+#[cfg(voice_logs)]
 #[test]
 fn diagnostic_events_classify_stream_loss_without_exposing_error_text() {
     use e1_microphone::{DiagnosticEvent, SessionResult};
@@ -811,7 +811,7 @@ fn diagnostic_events_classify_stream_loss_without_exposing_error_text() {
     );
 }
 
-#[cfg(feature = "local-voice-logs")]
+#[cfg(voice_logs)]
 #[test]
 fn timed_out_output_does_not_log_success_or_emit_after_terminal() {
     use e1_microphone::{CaptureSummary, DiagnosticEvent, SessionResult};
@@ -843,7 +843,7 @@ fn timed_out_output_does_not_log_success_or_emit_after_terminal() {
     ));
 }
 
-#[cfg(feature = "local-voice-logs")]
+#[cfg(voice_logs)]
 #[test]
 fn cancelling_a_blocked_output_open_does_not_claim_local_release() {
     use e1_microphone::DiagnosticEvent;

@@ -5,12 +5,12 @@ name = "e1-runtime"
 version = "0.2.0"
 edition = "2021"
 publish = false
+build = "../voice-profile.rs"
 
 [lib]
 crate-type = ["rlib", "staticlib"]
 
 [features]
-local-voice-logs = ["e1-microphone/local-voice-logs"]
 bench-keymap = []
 
 [dependencies]
