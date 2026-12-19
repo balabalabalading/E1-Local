@@ -9,6 +9,18 @@ class Export(unittest.TestCase):
     def setUpClass(cls):
         cls.ops = runpy.run_path(str(Path(__file__).resolve().parents[1] / 'Tools/export_source.py'))
 
+    def test_windows_checkout_keeps_device_payloads_unchanged(self):
+        for name in ('.gitattributes', '.github/workflows/native-windows.yml', 'global.json'):
+            self.assertTrue(self.ops['selected'](name), name)
+            self.ops['validate'](name, '100644', (self.ops['ROOT'] / name).read_bytes())
+        for name in ('device/service/boot-hook.sh.in', 'device/service/supervisor-tls.sh'):
+            data = (self.ops['ROOT'] / name).read_bytes()
+            self.assertNotIn(b'\r', data)
+            with self.assertRaises(ValueError):
+                self.ops['validate'](name, '100644', data.replace(b'\n', b'\r\n'))
+        name = self.ops['AGENT']
+        self.ops['validate'](name, '100755', (self.ops['ROOT'] / name).read_bytes())
+
     def test_public_scope(self):
         selected = self.ops['selected']
         for name in ('LICENSE', 'desktop/macos/Info.plist', 'desktop/runtime/src/lib.rs', 'desktop/voice-profile.rs',
