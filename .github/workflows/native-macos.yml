@@ -43,10 +43,14 @@ jobs:
           echo 'RUSTUP_TOOLCHAIN=1.95.0' >> "$GITHUB_ENV"
           echo "CARGO_TARGET_DIR=$RUNNER_TEMP/e1-target" >> "$GITHUB_ENV"
           echo "E1_PYTHON=$(command -v python3)" >> "$GITHUB_ENV"
-      - name: Runtime, device protocol and local lifecycle tests
-        run: desktop/macos/test-runtime.sh
       - name: Native models and offscreen SwiftUI fixtures
         run: desktop/macos/test.sh --render
+      - name: Runtime, device protocol and local lifecycle tests
+        # Isolate loopback and deadline fixtures from competing test cases.
+        # Each test still runs its own concurrent clients and workers.
+        env:
+          RUST_TEST_THREADS: "1"
+        run: desktop/macos/test-runtime.sh
       - name: Ad hoc build and package contents
         run: |
           desktop/macos/build.sh

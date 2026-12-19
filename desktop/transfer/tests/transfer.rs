@@ -634,12 +634,7 @@ fn network_reassociation_can_outlast_three_short_probes_without_manual_retry() {
             recording: &rec,
             directory: dir.path(),
         },
-        // Allow five real sleeps on a loaded runner. The deadline tests below
-        // exercise expiry separately; this case checks probe and file attempts.
-        TransferOptions {
-            reconnect_timeout: Duration::from_secs(3),
-            ..options()
-        },
+        options(),
         &AtomicBool::new(false),
         |progress| states.push(progress),
         |_| {
@@ -688,10 +683,7 @@ fn offline_recovery_deadline_preserves_partial_and_does_not_spin() {
             directory: dir.path(),
         },
         TransferOptions {
-            // Keep the same 4.4 intervals, with room for runner scheduling
-            // before the first probe. Still enforce the two-second upper bound.
-            retry_delay: Duration::from_millis(200),
-            reconnect_timeout: Duration::from_millis(880),
+            reconnect_timeout: Duration::from_millis(110),
             ..options()
         },
         &AtomicBool::new(false),
