@@ -13,10 +13,14 @@ class Export(unittest.TestCase):
         selected = self.ops['selected']
         for name in ('LICENSE', 'desktop/macos/Info.plist', 'desktop/runtime/src/lib.rs', 'desktop/voice-profile.rs',
                      'device/service/vendor/e1-wifi-agent-tls-linux-aarch64',
-                     'desktop/app/tools/generate-third-party.py', 'shared/tls/Cargo.lock'):
+                     'tools/third-party/collect_evidence.py', 'shared/tls/Cargo.lock',
+                     'docs/README.md', 'docs/development/native-macos.md', 'docs/validation/native-validation.md',
+                     'docs/validation/udp-diagnostic.md', 'docs/legal/third-party-native.md',
+                     'docs/legal/supplemental/manifest.json'):
             self.assertTrue(selected(name), name)
         for name in ('.env', 'docs/device-discovery.md', 'mac/vendor/rsadb',
-                     'desktop/app/src-tauri/src/main.rs', '.git/config', 'mac/README.md',
+                     'desktop/app/src-tauri/src/main.rs', 'desktop/app/tools/generate-third-party.py',
+                     'docs/legal/supplemental/texts/third-party/README.md', '.git/config', 'mac/README.md',
                      'desktop/runtime/target/debug/app', 'desktop/macos/.env', 'device/local.db',
                      'desktop/macos/Tests/test.wav', 'device/e1_wifi_agent/adbkey',
                      'device/service/vendor/extra', 'desktop/runtime/wifi-session.json'):
