@@ -1,7 +1,7 @@
 import Foundation
 
 // The recorder can sleep while the Mac remains awake. An authenticated list
-// or a completed WeType session proves the recorder is back even if the
+// or a completed audio session proves the recorder is back even if the
 // independent KEYS channel failed repeatedly while it slept.
 struct KeyRecovery {
     private(set) var due = Date.distantPast

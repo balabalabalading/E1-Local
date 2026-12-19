@@ -82,10 +82,10 @@ struct MenuPanel: View {
     private var inputs: some View {
         PanelCard {
             VStack(alignment: .leading, spacing: 3) {
-                Text("微信语音输入").font(Theme.heading)
+                Text("语音输入").font(Theme.heading)
                 Text("开启后待命，说话时才传音").font(Theme.caption).foregroundStyle(.secondary)
             }
-            inputRow(title: VoiceInputCopy.keys, detail: model.keysDetail,
+            inputRow(title: VoiceInputCopy.guideKeys, detail: model.keysDetail,
                      enabled: model.keysEnabled, page: .keys, change: model.setKeys)
             Text("开启后接管除锁屏键外的 E1 按键。").font(Theme.caption).foregroundStyle(.secondary)
             if model.state?.keys.accessibilityGranted == false {
@@ -98,6 +98,7 @@ struct MenuPanel: View {
             inputRow(title: VoiceInputCopy.shortcut, detail: model.followDetail,
                      enabled: model.followEnabled, page: .voice, change: model.setFollow)
             Text(VoiceInputCopy.shortcutDetail).font(Theme.caption).foregroundStyle(.secondary)
+            HelpText(VoiceInputCopy.microphoneScope)
             if model.state?.microphone.selectedOutputAvailable != true {
                 Button("去选择虚拟声卡通道") { model.openSettings(.voice) }.buttonStyle(.link)
             }

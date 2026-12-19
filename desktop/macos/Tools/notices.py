@@ -113,7 +113,7 @@ def main():
         'For objc2-family crates with a license choice, we use the MIT option.',
         'For dasp_sample and yasna we use the supplied MIT text.',
         'For conjunctive licenses all relevant texts are supplied, including ring.',
-        'Apple system frameworks, WeType and BlackHole are not distributed here.',
+        'Apple system frameworks, third-party voice input software and BlackHole are not distributed here.',
         'MPL-2.0: the unmodified corresponding source archive is provided below',
         'in .crate (tar.gz) format. Its contents remain available under MPL-2.0.',
     ]

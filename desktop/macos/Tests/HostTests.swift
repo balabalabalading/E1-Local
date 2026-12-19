@@ -135,7 +135,7 @@ import AVFoundation
     }
 
     private static func checkLocalInputTiming() async throws {
-        // WeType can close and immediately reopen the input during startup.
+        // An input client can close and immediately reopen the input during startup.
         // The close is cancelable, the first open has no debounce at all.
         let interruptions = InputRequests()
         var changes: [Bool] = []
@@ -178,6 +178,9 @@ import AVFoundation
         precondition(AccessCheck(arguments: ["--request-permissions"]) == .request)
         precondition(AccessCheck(arguments: ["--request-permissions", "--extra"]) == nil)
         // Persist choices, never a live session or an input from another device.
+        let legacy = Data(#"{"setupID":"sample","keys":true,"output":"coreaudio:BlackHole2ch_UID"}"#.utf8)
+        let upgraded = try JSONDecoder().decode(ResidentInput.self, from: legacy)
+        precondition(upgraded.keys && upgraded.output == nil)
         let options = ResidentInput(setupID: "sample", keys: true, output: "coreaudio:BlackHole2ch_UID")
         let restored = try JSONDecoder().decode(ResidentInput.self,from:JSONEncoder().encode(options))
         precondition(restored.forPair("sample") == options)
@@ -190,7 +193,7 @@ import AVFoundation
         var demand = InputEdges()
         precondition(demand.observe(true, occupied: false) == nil) // already open on launch
         precondition(demand.observe(false, occupied: false) == nil)
-        precondition(demand.observe(true, occupied: true) == nil) // WeType from a physical key
+        precondition(demand.observe(true, occupied: true) == nil) // Input triggered by a physical key
         precondition(demand.observe(true, occupied: false) == nil)
         precondition(demand.observe(false, occupied: false) == nil)
         for _ in 0..<100 {
@@ -201,11 +204,21 @@ import AVFoundation
         precondition(demand.observe(true, occupied: false) == true)
         precondition(demand.reset() && !demand.reset())
         precondition(demand.observe(true, occupied: false) == nil)
-        precondition(InputWatcher.matches(bundle: "com.tencent.inputmethod.wetype", reading:true, inputs:[4], target:4))
-        precondition(!InputWatcher.matches(bundle:"com.tencent.inputmethod.wetype", reading:true, inputs:[4],target:7))
-        precondition(!InputWatcher.matches(bundle:"com.tencent.inputmethod.wetype", reading:false, inputs:[4],target:4))
-        precondition(!InputWatcher.matches(bundle:"com.tencent.inputmethod.wetype.fake", reading:true, inputs:[4],target:4))
-        precondition(!InputWatcher.matches(bundle:"", reading:true, inputs:[4],target:4))
+        // Process IDs are opaque. Only active input on the chosen device counts.
+        var activeInputs: [UInt32: [UInt32]] = [1: [7], 2: [4], 3: [4, 8]]
+        func reading(_ running: Set<UInt32>, target: UInt32 = 4) -> Bool {
+            InputWatcher.hasReader(processes: [1, 2, 3], target: target,
+                                   running: { running.contains($0) }, inputs: { activeInputs[$0] ?? [] })
+        }
+        precondition(!reading([]) && !reading([1]) && !reading([2], target: 0))
+        precondition(reading([2]) && reading([3]))
+        var readers = InputEdges()
+        precondition(readers.observe(reading([]), occupied: false) == nil)
+        precondition(readers.observe(reading([2]), occupied: false) == true)
+        precondition(readers.observe(reading([2, 3]), occupied: false) == nil)
+        precondition(readers.observe(reading([3]), occupied: false) == nil)
+        activeInputs[3] = [8]
+        precondition(readers.observe(reading([3]), occupied: false) == false)
         defer { preferences.removePersistentDomain(forName: suite) }
         preferences.set(true, forKey: "opened") // upgrades have only seen a popover
         let guide = GuideProgress(defaults: preferences)
@@ -263,7 +276,7 @@ import AVFoundation
         precondition(guide.shouldPresent)
         guide.markPresented()
         precondition(!guide.shouldPresent)
-        precondition(GuidePage.voice.subtitle.contains("仅适配微信输入法"))
+        precondition(GuidePage.voice.subtitle.contains("虚拟声卡") && !GuidePage.voice.subtitle.contains("仅适配微信输入法"))
         print("First launch, upgrade, guide destinations and passive defaults passed")
         precondition(idle.keys.settings == .weType && idle.keys.settings.needsAccess)
         let preset = KeySettings.weType
@@ -275,7 +288,7 @@ import AVFoundation
             exit(48)
         }
         buttonOnly.consume(try fixture(live: false, listening: true, channel: false, lastKey: 4))
-        guard buttonOnly.canTryVoice && buttonOnly.trialHint.contains("只发快捷键") else {
+        guard buttonOnly.canTryVoice && buttonOnly.trialHint.contains("仅使用 E1 实体按键") else {
             print("Guide must identify shortcut-only mode even without a channel")
             exit(49)
         }
@@ -357,7 +370,7 @@ import AVFoundation
         retry.observe(previous: noList, next: noList, now: now)
         precondition(retry.due == now.addingTimeInterval(30))
         retry.observe(previous: speaking, next: noList, now: now)
-        precondition(retry.due <= now) // skip stale sleep backoff after WeType
+        precondition(retry.due <= now) // skip stale sleep backoff after input
         retry.attempt(at: now)
         precondition(retry.due == now.addingTimeInterval(1))
         retry.observe(previous: noList, next: idle, now: now)
@@ -392,7 +405,7 @@ import AVFoundation
             precondition(relaunched.canTryVoice && relaunched.guideAction == .ready)
             relaunched.consume(try fixture(live: false, listening: true))
             precondition(!relaunched.live && relaunched.mapping && !relaunched.working && relaunched.phase == "输入待命")
-            precondition(relaunched.voiceSetupHint.contains("BlackHole 2ch") && relaunched.trialHint.contains("微信输入法"))
+            precondition(relaunched.voiceSetupHint.contains("BlackHole 2ch") && relaunched.trialHint.contains("语音输入软件"))
             precondition(relaunched.guideAction == .shortcuts, "A button connection alone cannot prove the microphone works")
             relaunched.consume(idle) // losing the key channel is not a preference change
             precondition(relaunched.keysEnabled && relaunched.followEnabled && !relaunched.mapping)
@@ -401,7 +414,7 @@ import AVFoundation
                 print("Lost E1 side buttons are hidden by \(relaunched.phase) · \(relaunched.keysDetail)")
                 exit(44)
             }
-            // WeType can be usable while the physical channel is still missing.
+            // The microphone can be usable while the physical channel is still missing.
             relaunched.consume(try fixture(live: true))
             precondition(relaunched.live && !relaunched.mapping && relaunched.keysDetail.contains("原机录音"))
             precondition(relaunched.guideAction == .ready)

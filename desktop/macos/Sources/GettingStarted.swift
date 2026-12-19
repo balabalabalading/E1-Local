@@ -33,14 +33,14 @@ enum GuidePage: String, CaseIterable {
         switch self {
         case .connect: "第一次连接 E1"
         case .files: "把录音同步到 Mac"
-        case .voice: "用 E1 进行微信语音输入"
+        case .voice: "用 E1 进行语音输入"
         }
     }
     var subtitle: String {
         switch self {
         case .connect: "首次配对需要 USB 数据线。设置完成后，可以通过蓝牙或 Wi-Fi 连接。"
         case .files: "在 Mac 或外接磁盘上保存副本，同步会保留 E1 原件。只需要录音文件时，完成这一步即可关闭指南。"
-        case .voice: "目前仅适配微信输入法。电脑快捷键与 E1 实体按键可同时待命。"
+        case .voice: "支持通过虚拟声卡收音的语音输入软件。可使用电脑键盘或 E1 实体按键触发语音输入。"
         }
     }
 }
@@ -79,16 +79,16 @@ extension Companion {
     var canTryVoice: Bool { guideAction == .ready || guideAction == .shortcuts }
     var voiceSetupHint: String {
         guard let channel = state?.microphone.selected?.name else {
-            return "先安装微信输入法和 BlackHole 2ch，再在「语音设置」里选择通道。"
+            return "先安装 BlackHole 2ch，再在「语音设置」中选择该通道。"
         }
-        return "切换到微信输入法，在它的语音设置中选择「\(channel)」作为麦克风。"
+        return "在语音输入软件中选择「\(channel)」作为麦克风。"
     }
     var trialHint: String {
         switch guideAction {
         case .connect: return "请先连接 E1 并完成配对。"
         case .channel: return "请先安装并选择 BlackHole 2ch。"
-        case .enable: return "先开启「微信语音输入快捷键」，再切换到微信输入法试说。"
-        case .shortcuts: return followEnabled ? "按键只发快捷键，请检查微信输入法的麦克风通道。" : "按键只发快捷键，未使用 E1 收音。"
+        case .enable: return "先开启「\(VoiceInputCopy.guideMicrophone)」，再使用语音输入软件的快捷键试说。"
+        case .shortcuts: return followEnabled ? "请检查语音输入软件是否选择了与 E1 Local 相同的虚拟声卡。" : "当前仅使用 E1 实体按键，收音设备由语音输入软件决定。"
         case .waiting:
             if suspended { return "Mac 已暂停输入，唤醒后再试。" }
             if keysEnabled && state?.keys.accessibilityGranted == false { return "请在「实体按键」中允许辅助功能。" }
@@ -96,8 +96,8 @@ extension Companion {
             return keysEnabled ? keysDetail : followDetail
         case .ready:
             if live { return "正在传音 · " + inputRoute }
-            if keysEnabled && state?.keys.listening == true { return "E1 按键已接管，请切换到微信输入法试说。" }
-            return "E1 已待命，请用微信输入法快捷键试说。"
+            if keysEnabled && state?.keys.listening == true { return "E1 按键已接管，请按下已配置的语音输入按键试说。" }
+            return "E1 已待命，请使用语音输入软件的快捷键试说。"
         }
     }
 }
@@ -289,11 +289,13 @@ struct GettingStarted: View {
 
     @ViewBuilder private var voice: some View {
         PanelCard {
-            row(1, VoiceInputCopy.shortcut, model.voiceSetupHint) { inputAction(page: .voice) }
+            row(1, VoiceInputCopy.guideMicrophone, model.voiceSetupHint + "\n" + VoiceInputCopy.microphoneScope) {
+                inputAction(page: .voice)
+            }
         }
         PanelCard {
             row(2, VoiceInputCopy.guideKeys,
-                "开启后接管除锁屏键外的 E1 按键。默认用录音与暂停键切换持续说话，按住 MARK 键说话，STOP 键发送回车。") {
+                "开启后，Mac 将接管除锁屏键外的 E1 按键。你可以为录音与暂停键、STOP 键和 MARK 键分别设置快捷键。") {
                 inputAction(page: .keys)
             }
         }
@@ -317,7 +319,7 @@ struct GettingStarted: View {
                     .accessibilityLabel("语音输入测试框")
                     .padding(.horizontal, 6).padding(.vertical, 9)
                 if trial.isEmpty {
-                    Text("语音识别的文字会显示在这里，离开此页即清空。")
+                    Text("在此测试语音输入，离开此页后文字将清空。")
                         .font(.body).foregroundStyle(.tertiary).padding(.leading, 12).padding(.top, 9)
                         .allowsHitTesting(false).accessibilityHidden(true)
                 }
@@ -334,7 +336,7 @@ struct GettingStarted: View {
         let enabled = keys ? model.keysEnabled : model.followEnabled
         let setup = keys ? model.keySetupRequired : (model.state?.microphone.selectedOutputAvailable == true ? nil : Pane.voice)
         return VStack(alignment: .trailing, spacing: 4) {
-            Toggle(keys ? VoiceInputCopy.guideKeys : VoiceInputCopy.shortcut,
+            Toggle(keys ? VoiceInputCopy.guideKeys : VoiceInputCopy.guideMicrophone,
                    isOn: Binding(get: { enabled }, set: { value in
                        if keys { model.setKeys(value) } else { model.setFollow(value) }
                        if model.canTryVoice { editing = true }

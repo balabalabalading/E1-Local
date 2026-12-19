@@ -5,6 +5,13 @@ import AppKit
 // Persist permissions to listen for a new request, never an active session.
 // A different recorder or output must be enabled deliberately.
 struct ResidentInput: Codable, Equatable {
+    // The legacy "output" preference only authorized one client. Require a
+    // fresh opt-in before following every reader of the selected channel.
+    private enum CodingKeys: String, CodingKey {
+        case setupID, keys
+        case output = "channelOutput"
+    }
+
     let setupID: String
     var keys = false
     var output: String?
@@ -78,11 +85,10 @@ protocol InputSensor: AnyObject {
     func stop()
 }
 
-// Observe WeType's use of the selected virtual input. We never open a
+// Observe input activity on the selected virtual device. We never open a
 // microphone, tap a process, or monitor keystrokes to learn this state.
 @MainActor
 final class InputWatcher: InputSensor {
-    static let identifier = "com.tencent.inputmethod.wetype"
     private let system = AudioObjectID(kAudioObjectSystemObject)
     private var callback: ((Bool?) -> Void)?
     private var uid = ""
@@ -100,8 +106,23 @@ final class InputWatcher: InputSensor {
         }
     }
 
-    static func matches(bundle: String, reading: Bool, inputs: [AudioObjectID], target: AudioObjectID) -> Bool {
-        bundle == identifier && reading && target != kAudioObjectUnknown && inputs.contains(target)
+    nonisolated static func hasReader(processes: [AudioObjectID], target: AudioObjectID,
+                          running: (AudioObjectID) -> Bool, inputs: (AudioObjectID) -> [AudioObjectID]) -> Bool {
+        target != kAudioObjectUnknown && processes.contains { running($0) && inputs($0).contains(target) }
+    }
+
+    private static func runningInput(_ process: AudioObjectID) -> Property {
+        Property(id: process, selector: kAudioProcessPropertyIsRunningInput)
+    }
+
+    private static func inputDevices(_ process: AudioObjectID) -> Property {
+        Property(id: process, selector: kAudioProcessPropertyDevices, scope: kAudioObjectPropertyScopeInput)
+    }
+
+    private static func isActive(_ processes: [AudioObjectID], target: AudioObjectID) -> Bool {
+        hasReader(processes: processes, target: target,
+                  running: { objects(runningInput($0))?.first == 1 },
+                  inputs: { objects(inputDevices($0)) ?? [] })
     }
 
     private static func objects(_ p: Property) -> [AudioObjectID]? {
@@ -192,31 +213,20 @@ final class InputWatcher: InputSensor {
         }
         let route = Property(id: target, selector: kAudioDevicePropertyDeviceIsRunningSomewhere)
         wanted.insert(route)
-        var clients: [(Property, Property)] = []
+        // Device activity alone includes our own output. Follow input streams only.
         for process in processes {
-            let bundle = Self.string(Property(id: process, selector: kAudioProcessPropertyBundleID))
-            guard bundle == Self.identifier else { continue }
-            let running = Property(id: process, selector: kAudioProcessPropertyIsRunningInput)
-            let inputs = Property(id: process, selector: kAudioProcessPropertyDevices, scope: kAudioObjectPropertyScopeInput)
-            wanted.insert(running)
-            wanted.insert(inputs)
-            clients.append((running,inputs))
+            wanted.insert(Self.runningInput(process))
+            wanted.insert(Self.inputDevices(process))
         }
         reconcile(wanted)
-        let active = clients.contains { running, inputs in
-            Self.matches(bundle: Self.identifier, reading: Self.objects(running)?.first == 1,
-                         inputs: Self.objects(inputs) ?? [], target: target)
-        }
+        let active = Self.isActive(processes, target: target)
         callback(active)
         // A device change notification may precede publication of the input
         // stream list. Re-read once, without a permanent polling loop.
         retry = Task { [weak self] in
             try? await Task.sleep(for: .milliseconds(65))
             guard !Task.isCancelled, let self, let callback = self.callback else { return }
-            let current = clients.contains { running, inputs in
-                Self.matches(bundle: Self.identifier, reading: Self.objects(running)?.first == 1,
-                             inputs: Self.objects(inputs) ?? [], target: target)
-            }
+            let current = Self.isActive(processes, target: target)
             if current != active { callback(current) }
         }
     }

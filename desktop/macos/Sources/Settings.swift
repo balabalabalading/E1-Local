@@ -110,7 +110,7 @@ extension Pane {
     var summary: String {
         switch self {
         case .device: "管理无线连接偏好、查看实际通道，通过 USB 配对或维护设备服务。"
-        case .voice: "配置虚拟声卡通道，让 E1 在微信语音输入时自动传音。"
+        case .voice: "通过虚拟声卡，将 E1 用作语音输入软件的麦克风。"
         case .keys: "由 Mac 接管 E1 按键，按你的设置发送快捷键。"
         case .transfer: "管理保存目录、自动同步和 Mac 副本。"
         case .about: "版本信息、独立声明与开源许可。"
@@ -176,7 +176,7 @@ struct DeviceSettings: View {
             let channels = ChannelStatus(model: model)
             channel("当前文件通道", detail: "读取录音清单与同步音频文件。", status: channels.file,
                     color: model.connected ? .green : .secondary)
-            channel("当前语音通道", detail: "把 E1 收到的声音传给微信输入法。", status: channels.voice,
+            channel("当前语音通道", detail: "将 E1 采集的声音传到 Mac。", status: channels.voice,
                     color: model.live ? Theme.blue : .secondary)
             if let error = model.failure { HelpText(error) }
         }
@@ -276,7 +276,7 @@ struct VoiceSettings: View {
                 arrow
                 audioStep("2. 虚拟声卡通道", "例如 BlackHole 2ch，不外放", icon: "waveform.path")
                 arrow
-                audioStep("3. 微信输入法", "在语音设置中选择同一通道", icon: "text.bubble")
+                audioStep("3. 语音输入软件", "将同一虚拟声卡选为麦克风", icon: "text.bubble")
             }
         }
         PanelCard(title: "虚拟声卡通道") {
@@ -295,7 +295,7 @@ struct VoiceSettings: View {
             if model.mapping || model.followEnabled { HelpText("切换通道前，请先关闭两种输入方式。") }
             if let device = mic.selected {
                 LabeledContent("音频格式", value: device.format ?? "自动")
-                HelpText("请在微信输入法中选择「\(device.name)」作为麦克风。")
+                HelpText("请在语音输入软件中选择「\(device.name)」作为麦克风。")
             } else {
                 HelpText("安装 BlackHole 2ch 等受支持的虚拟声卡后，刷新并选择通道。")
             }
@@ -303,9 +303,9 @@ struct VoiceSettings: View {
             Text("系统默认输入检查").font(Theme.heading)
             LabeledContent("当前系统默认输入", value: input.isEmpty ? "未读取到设备" : input)
             if let device = mic.selected, device.name == input {
-                HelpText("系统默认输入已匹配。只有 E1 传音时，该通道才会收到 E1 的声音。")
+                HelpText("系统默认输入已匹配。使用系统默认麦克风的软件也会使用该通道。")
             } else {
-                HelpText("如果微信输入法跟随系统默认输入，请在声音设置中选择同一通道。")
+                HelpText("如果语音输入软件使用系统默认麦克风，请在系统声音设置中选择同一通道。")
             }
             HStack {
                 Button("声音设置…") { SystemPage.audio.open() }
@@ -317,13 +317,14 @@ struct VoiceSettings: View {
             Toggle(VoiceInputCopy.shortcut, isOn: Binding(get: { model.followEnabled }, set: model.setFollow))
                 .toggleStyle(.switch)
                 .disabled(!model.followEnabled && !mic.selectedOutputAvailable)
-            HelpText("开启后待命；触发微信语音时传音，用完自动停止。待命时不采音。")
+            HelpText("开启后，当软件开始使用所选虚拟声卡收音时，E1 开始收音。软件停止使用后，E1 随之停止。")
+            HelpText(VoiceInputCopy.microphoneScope)
             if model.followEnabled { LabeledContent("状态", value: model.followDetail) }
             if let a = mic.audio, a.droppedFrames > 0 || a.streamErrors > 0 {
                 HelpText("上次传输丢帧 \(a.droppedFrames)，设备错误 \(a.streamErrors)。")
             }
             Divider()
-            HelpText("实体按键负责发送快捷键，需与微信输入法中的设置一致。")
+            HelpText("如需通过 E1 实体按键触发语音输入，请将按键映射为对应软件的快捷键。")
             Button("查看实体按键…") { model.pane = .keys }.buttonStyle(.link)
         }
     }
