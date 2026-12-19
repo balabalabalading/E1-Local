@@ -46,11 +46,7 @@ jobs:
       - name: Native models and offscreen SwiftUI fixtures
         run: desktop/macos/test.sh --render
       - name: Runtime, device protocol and local lifecycle tests
-        # Isolate loopback and deadline fixtures from competing test cases.
-        # Each test still runs its own concurrent clients and workers.
-        env:
-          RUST_TEST_THREADS: "1"
-        run: desktop/macos/test-runtime.sh
+        run: desktop/macos/test-runtime.sh --ci
       - name: Ad hoc build and package contents
         run: |
           desktop/macos/build.sh
