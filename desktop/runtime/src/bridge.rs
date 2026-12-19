@@ -91,6 +91,7 @@ enum Request {
     SetVoiceShortcuts {
         toggle: keymap::Shortcut,
         hold: keymap::Shortcut,
+        stop: keymap::Shortcut,
     },
     KeysOn,
     KeysOff,
@@ -224,7 +225,9 @@ impl Runtime {
                     );
                 }
             }
-            SetVoiceShortcuts { toggle, hold } => self.keys.set_voice_shortcuts(toggle, hold)?,
+            SetVoiceShortcuts { toggle, hold, stop } => {
+                self.keys.set_voice_shortcuts(toggle, hold, stop)?
+            }
             KeysOn => {
                 self.keys.enable()?;
             }

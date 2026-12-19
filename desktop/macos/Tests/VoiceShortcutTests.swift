@@ -1,10 +1,15 @@
 @MainActor func testVoiceShortcuts() {
     let defaults = VoiceShortcutMappings.defaults
+    let returnKey = Shortcut(key: 36, modifiers: [])
+    precondition(returnKey.isValidVoiceShortcut && returnKey.voiceLabel == "回车")
+    precondition(VoiceShortcutKeys.singles.contains { $0.code == returnKey.key })
+    precondition(Shortcut(key: 36, modifiers: [55]).isValidVoiceShortcut == false)
     precondition(defaults.toggle == Shortcut(key: 9, modifiers: [62, 55]))
     precondition(defaults.hold == Shortcut(key: 63, modifiers: []))
+    precondition(defaults.stop == returnKey)
     precondition(VoiceShortcutMappings(shortcuts: [:]) == defaults)
     precondition(VoiceShortcutMappings(shortcuts: ["4": defaults.hold, "2": defaults.toggle])
-        == VoiceShortcutMappings(toggle: defaults.hold, hold: defaults.toggle))
+        == VoiceShortcutMappings(toggle: defaults.hold, hold: defaults.toggle, stop: returnKey))
     precondition(defaults.toggle.voiceLabel == "右 Control + 左 Command + V")
     precondition(defaults.hold.voiceLabel == "Fn（地球键）")
 
@@ -38,4 +43,13 @@
     precondition(Shortcut(key: 122, modifiers: [55]).isValidVoiceShortcut)
     precondition(defaults.replacing(.hold, with: leftCommandV).hold == leftCommandV)
     precondition(defaults.replacing(.toggle, with: defaults.hold).conflicts)
+    precondition(defaults.replacing(.toggle, with: returnKey).conflicts)
+    precondition(defaults.replacing(.hold, with: returnKey).conflicts)
+    let reboundStop = defaults.replacing(.stop, with: Shortcut(key: 111, modifiers: []))
+    precondition(reboundStop.toggle == defaults.toggle && reboundStop.hold == defaults.hold)
+    precondition(reboundStop[.stop].voiceLabel == "F12")
+    for action in [VoiceShortcutAction.toggle, .hold] {
+        let rebound = reboundStop.replacing(action, with: returnKey)
+        precondition(!rebound.conflicts && rebound[action] == returnKey && rebound.stop == reboundStop.stop)
+    }
 }
