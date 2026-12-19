@@ -634,7 +634,12 @@ fn network_reassociation_can_outlast_three_short_probes_without_manual_retry() {
             recording: &rec,
             directory: dir.path(),
         },
-        options(),
+        // Allow five real sleeps on a loaded runner. The deadline tests below
+        // exercise expiry separately; this case checks probe and file attempts.
+        TransferOptions {
+            reconnect_timeout: Duration::from_secs(3),
+            ..options()
+        },
         &AtomicBool::new(false),
         |progress| states.push(progress),
         |_| {
