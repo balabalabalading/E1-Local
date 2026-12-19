@@ -17,6 +17,27 @@ static INPUT_OBSERVER: OnceLock<extern "C" fn()> = OnceLock::new();
 pub extern "C" fn e1_observe_input(observer: extern "C" fn()) {
     let _ = INPUT_OBSERVER.set(observer);
 }
+#[cfg(feature = "local-voice-logs")]
+#[no_mangle]
+pub extern "C" fn e1_voice_input_log(event: u8) {
+    let (event, detail) = match event {
+        0 => ("input_occupancy", "opened"),
+        1 => ("input_occupancy", "closed"),
+        2 => ("input_demand_edge", "opened"),
+        3 => ("input_demand_edge", "closed"),
+        4 => ("input_demand_skipped", "stale"),
+        5 => ("input_demand_skipped", "inactive"),
+        _ => return,
+    };
+    crate::voice_log::Trace::new().emit(event, detail);
+}
+
+#[cfg(feature = "local-voice-logs")]
+#[no_mangle]
+pub extern "C" fn e1_voice_log_flush() {
+    crate::voice_log::flush();
+}
+
 pub(crate) fn notify_input() {
     if let Some(post) = INPUT_OBSERVER.get() {
         post();
@@ -164,6 +185,8 @@ impl Runtime {
             }
             MicStart => {
                 if self.keys.snapshot().active {
+                    #[cfg(feature = "local-voice-logs")]
+                    self.microphone.log_manual_start_rejected();
                     return Err("请用 E1 按键启动，或先关闭按键控制。".into());
                 }
                 self.microphone.start()?;

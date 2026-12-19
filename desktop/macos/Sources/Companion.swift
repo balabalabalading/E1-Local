@@ -8,6 +8,17 @@ private func notifyInputChange() {
     Task { @MainActor in InputEvents.recipient?.inputChanged() }
 }
 
+#if LOCAL_VOICE_LOGS
+private enum VoiceInputLog: UInt8 {
+    case occupancyOpened = 0, occupancyClosed = 1
+    case demandOpened = 2, demandClosed = 3, stale = 4, inactive = 5
+
+    func record() {
+        e1_voice_input_log(rawValue)
+    }
+}
+#endif
+
 enum Pane: String, CaseIterable, Identifiable {
     case device, voice, keys, transfer, about
     var id: Self { self }
@@ -87,6 +98,9 @@ final class Companion {
     private(set) var watchAvailable = false
     @ObservationIgnored private let watcher: any InputSensor
     @ObservationIgnored private var watchedOutput: String?
+#if LOCAL_VOICE_LOGS
+    @ObservationIgnored private var loggedOccupancy: Bool?
+#endif
     @ObservationIgnored private let requests = InputRequests()
     @ObservationIgnored private var demandTask: Task<Void, Never>?
     @ObservationIgnored private var demandVersion = 0
@@ -403,12 +417,21 @@ final class Companion {
         guard watchedOutput != wanted else { return }
         watcher.stop()
         watchedOutput = wanted
+#if LOCAL_VOICE_LOGS
+        loggedOccupancy = nil
+#endif
         watchAvailable = false
         if requests.reset() { requestDemand(false) }
         guard let wanted else { return }
         watcher.start(output: wanted) { [weak self] active in
             guard let self, watchedOutput == wanted, !suspended, !exiting else { return }
             if watchAvailable != (active != nil) { watchAvailable = active != nil }
+#if LOCAL_VOICE_LOGS
+            if let active, let previous = loggedOccupancy, previous != active {
+                (active ? VoiceInputLog.occupancyOpened : .occupancyClosed).record()
+            }
+            loggedOccupancy = active
+#endif
             guard let active else {
                 if requests.reset() { requestDemand(false) }
                 return
@@ -420,14 +443,27 @@ final class Companion {
     }
 
     private func requestDemand(_ active: Bool) {
+#if LOCAL_VOICE_LOGS
+        (active ? VoiceInputLog.demandOpened : .demandClosed).record()
+#endif
         demandVersion &+= 1
         let generation = demandVersion
         let prior = demandTask
         demandTask = Task {
             await prior?.value
-            guard !exiting, !suspended else { return }
+            guard !exiting, !suspended else {
+#if LOCAL_VOICE_LOGS
+                VoiceInputLog.inactive.record()
+#endif
+                return
+            }
             if active {
-                guard generation == demandVersion, followEnabled, watchedOutput != nil else { return }
+                guard generation == demandVersion, followEnabled, watchedOutput != nil else {
+#if LOCAL_VOICE_LOGS
+                    VoiceInputLog.stale.record()
+#endif
+                    return
+                }
                 stopPreview()
             }
             do {
@@ -842,6 +878,10 @@ final class Companion {
             latest = try? await Native.call(Command("status"))
         }
         if let latest { state = latest }
+#if LOCAL_VOICE_LOGS
+        await demandTask?.value
+        e1_voice_log_flush()
+#endif
     }
 }
 

@@ -7,6 +7,9 @@ edition = "2024"
 rust-version = "1.85"
 publish = false
 
+[features]
+local-voice-logs = []
+
 [dependencies]
 e1-desktop-core = { path = "../core" }
 e1-audio = { path = "../audio" }

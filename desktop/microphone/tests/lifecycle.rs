@@ -733,3 +733,81 @@ fn phase_observer_sleeps_until_a_transition_and_cannot_miss_a_prior_stop() {
     assert!(start.elapsed() < Duration::from_secs(1));
     wait(&m, Phase::Stopped);
 }
+
+#[cfg(feature = "local-voice-logs")]
+#[test]
+fn diagnostic_events_observe_first_complete_frame_and_terminal_cleanup() {
+    use e1_microphone::{DiagnosticEvent, SessionResult};
+
+    let (m, events) = setup(false, false, false, None);
+    let recorded = Arc::new(Mutex::new(Vec::new()));
+    let captured = recorded.clone();
+    m.start_with_diagnostics(move |event| {
+        let saw_pcm = events.lock().unwrap().contains(&"pcm");
+        captured.lock().unwrap().push((event, saw_pcm));
+    })
+    .unwrap();
+    let limit = Instant::now() + Duration::from_secs(2);
+    while !recorded
+        .lock()
+        .unwrap()
+        .contains(&(DiagnosticEvent::FirstFrame, true))
+    {
+        assert!(Instant::now() < limit);
+        std::thread::sleep(Duration::from_millis(2));
+    }
+
+    m.stop(StopMode::Immediate, Duration::from_secs(1)).unwrap();
+    let recorded = recorded.lock().unwrap();
+    assert_eq!(recorded[0], (DiagnosticEvent::OutputReady, false));
+    assert_eq!(recorded[1], (DiagnosticEvent::Running, false));
+    assert_eq!(recorded[2], (DiagnosticEvent::FirstFrame, true));
+    assert!(recorded.contains(&(DiagnosticEvent::LocalFinished, true)));
+    assert!(recorded.contains(&(DiagnosticEvent::RemoteAcknowledged, true)));
+    assert_eq!(
+        recorded.last(),
+        Some(&(DiagnosticEvent::Finished(SessionResult::Stopped), true))
+    );
+}
+
+#[cfg(feature = "local-voice-logs")]
+#[test]
+fn diagnostic_events_classify_stream_loss_without_exposing_error_text() {
+    use e1_microphone::{DiagnosticEvent, SessionResult};
+
+    let (m, _) = setup(true, false, false, None);
+    let recorded = Arc::new(Mutex::new(Vec::new()));
+    let captured = recorded.clone();
+    m.start_with_diagnostics(move |event| captured.lock().unwrap().push(event))
+        .unwrap();
+    wait(&m, Phase::Failed);
+    assert_eq!(
+        recorded.lock().unwrap().last(),
+        Some(&DiagnosticEvent::Finished(SessionResult::StreamInterrupted))
+    );
+}
+
+#[cfg(feature = "local-voice-logs")]
+#[test]
+fn timed_out_output_does_not_log_success_or_emit_after_terminal() {
+    use e1_microphone::{DiagnosticEvent, SessionResult};
+
+    let gate = Arc::new(Pipe::default());
+    let (m, events) = setup(false, false, false, Some(gate.clone()));
+    let recorded = Arc::new(Mutex::new(Vec::new()));
+    let captured = recorded.clone();
+    m.start_with_diagnostics(move |event| captured.lock().unwrap().push(event))
+        .unwrap();
+    assert!(m.expire_output_open());
+    gate.close();
+    let limit = Instant::now() + Duration::from_secs(2);
+    while !events.lock().unwrap().contains(&"sink-stop") {
+        assert!(Instant::now() < limit);
+        std::thread::sleep(Duration::from_millis(2));
+    }
+
+    assert_eq!(
+        *recorded.lock().unwrap(),
+        [DiagnosticEvent::Finished(SessionResult::OutputTimedOut)]
+    );
+}
