@@ -30,3 +30,6 @@ fn input_changed() {
     #[cfg(target_os = "macos")]
     bridge::notify_input();
 }
+
+#[cfg(feature = "local-voice-logs")]
+mod voice_log;

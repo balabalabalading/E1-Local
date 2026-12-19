@@ -21,6 +21,14 @@ E1_TEST_APP="$PWD/desktop/macos/target/release/E1 Local.app" python3.11 desktop/
 
 构建自动包含[许可和对应源码](third-party-native.md)。本地验收镜像使用 `E1_SIGN_IDENTITY` 指定 Developer ID Application 证书指纹，并运行 `desktop/macos/package-local.sh 路径`。路径必须尚未创建。脚本会核对签名、只读挂载、核验包内资源并生成 SHA-256。该入口仅用于本地签名，不启用可信时间戳，不提交 Apple 公证或公开分发。
 
+### 个人语音诊断构建
+
+在本机开发或验证语音交互时，运行 `desktop/macos/build-local-voice.sh`。产物为 `desktop/macos/target/local-voice/E1 Local (Voice Logs).app`，使用临时签名。事件以 JSONL 保存在本机 `~/Library/Logs/E1LocalVoice/`，每次写入时按小时分段清理，最多保留 7 天，合计上限 10 MB。日志不会上传。请在退出普通版本后运行个人构建，避免两个进程同时处理输入。
+
+按 `at_ms` 对照按键操作、输入法占用变化和采音事件。同一次按键操作或采音请求内的事件共用随机 `trace_id`，`elapsed_ms` 表示相对该操作或请求开始的毫秒数。各环节独立编号，时间相邻不能证明触发关系。写入失败或队列已满时可能缺少事件。
+
+普通构建和发行包在编译时排除语音诊断实现。发行检查会拒绝包含个人诊断代码的可执行文件。
+
 ## 首次打开
 
 应用驻留在菜单栏。首次启动或从旧版升级时，会显示「使用指南」。未配对时从「第一次连接 E1」开始，已配对时可直接从文件同步开始。可随时关闭，并通过菜单栏面板底部的「使用指南」或设置侧栏底部重新打开。可在「设置 → 关于 E1 Local」查看版本、许可证和项目 GitHub 链接。

@@ -8,6 +8,10 @@ case "$(uname -m)" in
 esac
 host=desktop/macos
 out="$PWD/$host/target"
+if [[ "${1:-}" == --local-voice-logs ]]; then
+    out="$out/local-voice"
+    CARGO_TARGET_DIR="$out/cargo"
+fi
 mkdir -p "$out" "$out/modules"
 export MACOSX_DEPLOYMENT_TARGET=14.0
 export CARGO_TARGET_DIR="${CARGO_TARGET_DIR:-$out/cargo}"

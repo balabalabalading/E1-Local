@@ -401,9 +401,11 @@ impl KeyManager {
             };
             let mut mapping = voice_shortcuts::Mapping::new(keyboard::emit);
             while !cancel.load(Ordering::Acquire) {
-                let event = stream
-                    .next_event()
-                    .map_err(|_| "按键连接已断开，映射已停止。")?;
+                let event = stream.next_event().map_err(|_| {
+                    #[cfg(feature = "local-voice-logs")]
+                    mapping.stream_ended(cancel.load(Ordering::Acquire));
+                    "按键连接已断开，映射已停止。"
+                })?;
                 let Some((code, value)) = event else { continue };
                 let mut inner = self.inner.lock().unwrap();
                 if cancel.load(Ordering::Acquire) {
