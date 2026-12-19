@@ -1,4 +1,8 @@
 use crate::operation::{OperationGate, OperationLease};
+#[cfg(feature = "local-voice-logs")]
+use crate::voice_log::Trace;
+#[cfg(feature = "local-voice-logs")]
+use e1_microphone::{DiagnosticEvent, SessionResult};
 use e1_microphone::{Microphone, Options, Phase, RemoteStop, StopMode};
 use serde::{Deserialize, Serialize};
 use std::fs::{self, OpenOptions};
@@ -139,6 +143,56 @@ pub enum InputOwner {
     Consumer,
 }
 
+#[cfg(feature = "local-voice-logs")]
+fn request_trace(owner: InputOwner) -> Trace {
+    let trace = Trace::new();
+    trace.emit(
+        "mic_request",
+        match owner {
+            InputOwner::Manual => "manual",
+            InputOwner::Keys => "keys",
+            InputOwner::Consumer => "consumer",
+        },
+    );
+    trace
+}
+
+#[cfg(feature = "local-voice-logs")]
+fn log_capture(trace: Trace, event: DiagnosticEvent) {
+    let (event, detail) = match event {
+        DiagnosticEvent::OutputReady => ("mic_output", "ready"),
+        DiagnosticEvent::Running => ("mic_running", "ready"),
+        DiagnosticEvent::FirstFrame => ("mic_first_frame", "accepted"),
+        DiagnosticEvent::StopRequested(mode) => ("mic_stop", stop_kind(mode)),
+        DiagnosticEvent::LocalFinished => ("mic_local_finish", "released"),
+        DiagnosticEvent::RemotePending => ("mic_remote_stop", "pending"),
+        DiagnosticEvent::RemoteAcknowledged => ("mic_remote_stop", "acknowledged"),
+        DiagnosticEvent::RemoteFailed => ("mic_remote_stop", "failed"),
+        DiagnosticEvent::Finished(result) => (
+            "mic_end",
+            match result {
+                SessionResult::Stopped => "stopped",
+                SessionResult::Cancelled => "cancelled",
+                SessionResult::OutputFailed => "output_failed",
+                SessionResult::OutputTimedOut => "output_timed_out",
+                SessionResult::ConnectionFailed => "connection_failed",
+                SessionResult::StreamInterrupted => "stream_interrupted",
+                SessionResult::RemoteStopFailed => "remote_stop_failed",
+                SessionResult::WorkerFailed => "worker_failed",
+            },
+        ),
+    };
+    trace.emit(event, detail);
+}
+
+#[cfg(feature = "local-voice-logs")]
+fn stop_kind(mode: StopMode) -> &'static str {
+    match mode {
+        StopMode::Immediate => "immediate",
+        StopMode::Drain(_) => "drain",
+    }
+}
+
 #[derive(Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct MicSnapshot {
@@ -177,6 +231,10 @@ struct Inner {
     capture_confirmed: bool,
     operation: Option<OperationLease>,
     next_consumer: bool,
+    #[cfg(feature = "local-voice-logs")]
+    trace: Option<Trace>,
+    #[cfg(feature = "local-voice-logs")]
+    queued_trace: Option<Trace>,
     cancelled: Arc<AtomicBool>,
 }
 
@@ -242,6 +300,10 @@ impl MicrophoneManager {
                 capture_confirmed: false,
                 operation: None,
                 next_consumer: false,
+                #[cfg(feature = "local-voice-logs")]
+                trace: None,
+                #[cfg(feature = "local-voice-logs")]
+                queued_trace: None,
                 cancelled: Arc::new(AtomicBool::new(false)),
             })),
             gate,
@@ -433,6 +495,10 @@ impl MicrophoneManager {
     pub fn start(&self) -> Result<MicSnapshot, String> {
         self.start_for(InputOwner::Manual)
     }
+    #[cfg(feature = "local-voice-logs")]
+    pub(crate) fn log_manual_start_rejected(&self) {
+        request_trace(InputOwner::Manual).emit("mic_end", "keys_active");
+    }
     pub(crate) fn consumer_demand(&self, active: bool) -> Result<(), String> {
         // A key can cause WeType to acquire the input. Its matching close
         // must never stop a session owned by the physical key (or vice versa).
@@ -446,7 +512,16 @@ impl MicrophoneManager {
                 && inner.cancelled.load(Ordering::Acquire)
                 && !self.gate.inputs_blocked()
             {
+                #[cfg(feature = "local-voice-logs")]
+                if !inner.next_consumer {
+                    let trace = request_trace(InputOwner::Consumer);
+                    trace.emit("mic_queued", "consumer");
+                    inner.queued_trace = Some(trace);
+                }
                 inner.next_consumer = true;
+            } else {
+                #[cfg(feature = "local-voice-logs")]
+                request_trace(InputOwner::Consumer).emit("mic_end", "already_active");
             }
             return Ok(());
         }
@@ -461,6 +536,8 @@ impl MicrophoneManager {
         mut inner: std::sync::MutexGuard<'_, Inner>,
         owner: InputOwner,
     ) -> Result<MicSnapshot, String> {
+        #[cfg(feature = "local-voice-logs")]
+        let trace = request_trace(owner);
         let id = inner
             .snapshot
             .selected_output_id
@@ -474,16 +551,42 @@ impl MicrophoneManager {
                         .any(|output| &output.id == *id && output.supported)
             })
             .cloned()
-            .ok_or_else(|| "请先刷新并明确选择受支持的虚拟输出。".to_owned())?;
-        inner.operation = Some(self.gate.acquire("microphone")?);
-        self.launch(inner, owner, id)
+            .ok_or_else(|| {
+                #[cfg(feature = "local-voice-logs")]
+                trace.emit("mic_end", "output_unavailable");
+                "请先刷新并明确选择受支持的虚拟输出。".to_owned()
+            })?;
+        inner.operation = Some(self.gate.acquire("microphone").inspect_err(|_| {
+            #[cfg(feature = "local-voice-logs")]
+            trace.emit(
+                "mic_end",
+                if self.gate.inputs_blocked() {
+                    "inputs_blocked"
+                } else {
+                    "gate_busy"
+                },
+            );
+        })?);
+        self.launch(
+            inner,
+            owner,
+            id,
+            #[cfg(feature = "local-voice-logs")]
+            trace,
+        )
     }
     fn launch(
         &self,
         mut inner: std::sync::MutexGuard<'_, Inner>,
         owner: InputOwner,
         id: String,
+        #[cfg(feature = "local-voice-logs")] trace: Trace,
     ) -> Result<MicSnapshot, String> {
+        #[cfg(feature = "local-voice-logs")]
+        {
+            trace.emit("mic_start", "accepted");
+            inner.trace = Some(trace);
+        }
         inner.next_consumer = false;
         inner.controller = None;
         inner.transport = None;
@@ -504,16 +607,37 @@ impl MicrophoneManager {
         let manager = self.clone();
         if std::thread::Builder::new()
             .name("e1-app-mic-session".into())
-            .spawn(move || manager.prepare_and_observe(id, cancelled))
+            .spawn(move || {
+                manager.prepare_and_observe(
+                    id,
+                    cancelled,
+                    #[cfg(feature = "local-voice-logs")]
+                    trace,
+                )
+            })
             .is_err()
         {
-            self.preparation_failed("无法创建麦克风后台任务。".into(), false);
+            self.preparation_failed(
+                "无法创建麦克风后台任务。".into(),
+                false,
+                #[cfg(feature = "local-voice-logs")]
+                "worker_failed",
+            );
             return Err("无法创建麦克风后台任务。".into());
         }
         Ok(snapshot)
     }
-    fn preparation_failed(&self, message: String, cancelled: bool) {
+    fn preparation_failed(
+        &self,
+        message: String,
+        cancelled: bool,
+        #[cfg(feature = "local-voice-logs")] reason: &'static str,
+    ) {
         let mut inner = self.inner.lock().unwrap_or_else(|error| error.into_inner());
+        #[cfg(feature = "local-voice-logs")]
+        if let Some(trace) = inner.trace.take() {
+            trace.emit("mic_end", reason);
+        }
         inner.snapshot.phase = if cancelled { "stopped" } else { "failed" };
         inner.snapshot.active = false;
         inner.snapshot.owner = None;
@@ -527,18 +651,42 @@ impl MicrophoneManager {
     // consumer was stopping. No timer, no second click and no restart after an
     // error. A release, explicit stop or sleep revokes that demand under lock.
     fn complete(&self, mut inner: std::sync::MutexGuard<'_, Inner>) {
+        #[cfg(feature = "local-voice-logs")]
+        {
+            inner.trace = None;
+        }
         if std::mem::take(&mut inner.next_consumer)
             && !inner.snapshot.error
             && !self.gate.inputs_blocked()
         {
             if let Some(id) = inner.snapshot.selected_output_id.clone() {
-                let _ = self.launch(inner, InputOwner::Consumer, id);
+                #[cfg(feature = "local-voice-logs")]
+                let trace = inner
+                    .queued_trace
+                    .take()
+                    .unwrap_or_else(|| request_trace(InputOwner::Consumer));
+                let _ = self.launch(
+                    inner,
+                    InputOwner::Consumer,
+                    id,
+                    #[cfg(feature = "local-voice-logs")]
+                    trace,
+                );
                 return;
             }
         }
+        #[cfg(feature = "local-voice-logs")]
+        if let Some(trace) = inner.queued_trace.take() {
+            trace.emit("mic_end", "queue_revoked");
+        }
         inner.operation.take();
     }
-    fn prepare_and_observe(&self, id: String, cancelled: Arc<AtomicBool>) {
+    fn prepare_and_observe(
+        &self,
+        id: String,
+        cancelled: Arc<AtomicBool>,
+        #[cfg(feature = "local-voice-logs")] trace: Trace,
+    ) {
         // Address resolution never holds the UI/status/exit mutex. The complete
         // preparation still owns the operation lease, including cancellation.
         let ready = {
@@ -556,7 +704,12 @@ impl MicrophoneManager {
             {
                 if cancelled.load(Ordering::Acquire) || self.gate.inputs_blocked() {
                     drop(s);
-                    self.preparation_failed("已取消麦克风准备，未启动采音。".into(), true);
+                    self.preparation_failed(
+                        "已取消麦克风准备，未启动采音。".into(),
+                        true,
+                        #[cfg(feature = "local-voice-logs")]
+                        "cancelled",
+                    );
                     return;
                 }
                 s = self
@@ -570,7 +723,12 @@ impl MicrophoneManager {
             // for a newer request, without creating a second controller.
             if cancelled.load(Ordering::Acquire) || self.gate.inputs_blocked() {
                 drop(s);
-                self.preparation_failed("已取消麦克风准备，未启动采音。".into(), true);
+                self.preparation_failed(
+                    "已取消麦克风准备，未启动采音。".into(),
+                    true,
+                    #[cfg(feature = "local-voice-logs")]
+                    "cancelled",
+                );
                 return;
             }
             let staged = s.authenticated.take();
@@ -588,14 +746,25 @@ impl MicrophoneManager {
                         .as_ref()
                         == Some(&key) =>
             {
+                #[cfg(feature = "local-voice-logs")]
+                trace.emit("mic_prepare", "warm_hit");
                 native_session(client, id)
             }
-            _ => self.platform.create(&id, &cancelled),
+            _ => {
+                #[cfg(feature = "local-voice-logs")]
+                trace.emit("mic_prepare", "warm_miss");
+                self.platform.create(&id, &cancelled)
+            }
         };
         let mut inner = self.inner.lock().unwrap_or_else(|error| error.into_inner());
         if cancelled.load(Ordering::Acquire) || self.gate.inputs_blocked() {
             drop(inner);
-            self.preparation_failed("已取消麦克风准备，未启动采音。".into(), true);
+            self.preparation_failed(
+                "已取消麦克风准备，未启动采音。".into(),
+                true,
+                #[cfg(feature = "local-voice-logs")]
+                "cancelled",
+            );
             return;
         }
         let CaptureSession {
@@ -605,15 +774,32 @@ impl MicrophoneManager {
             Ok(session) => session,
             Err(message) => {
                 drop(inner);
-                self.preparation_failed(message, false);
+                self.preparation_failed(
+                    message,
+                    false,
+                    #[cfg(feature = "local-voice-logs")]
+                    "connection_failed",
+                );
                 return;
             }
         };
         // Serialize the final cancellation check with request_exit/stop. start()
         // only launches the native session; it does not resolve an address.
-        if controller.start().is_err() {
+        #[cfg(feature = "local-voice-logs")]
+        let started = {
+            trace.emit("mic_transport", transport.unwrap_or("unknown"));
+            controller.start_with_diagnostics(move |event| log_capture(trace, event))
+        };
+        #[cfg(not(feature = "local-voice-logs"))]
+        let started = controller.start();
+        if started.is_err() {
             drop(inner);
-            self.preparation_failed("麦克风会话启动失败，未确认采音成功。".into(), false);
+            self.preparation_failed(
+                "麦克风会话启动失败，未确认采音成功。".into(),
+                false,
+                #[cfg(feature = "local-voice-logs")]
+                "worker_failed",
+            );
             return;
         }
         inner.controller = Some(controller.clone());
@@ -725,25 +911,32 @@ impl MicrophoneManager {
         }
         terminal
     }
-    fn cancel_preparation(&self) -> Option<Arc<Microphone>> {
-        self.cancel_owned(None)
-    }
-    fn cancel_owned(&self, owner: Option<InputOwner>) -> Option<Arc<Microphone>> {
+    fn cancel_owned(&self, owner: Option<InputOwner>, _mode: StopMode) -> Option<Arc<Microphone>> {
         let mut inner = self.inner.lock().unwrap_or_else(|error| error.into_inner());
         if owner.is_some() && owner != inner.snapshot.owner {
             return None;
         }
         inner.next_consumer = false;
+        #[cfg(feature = "local-voice-logs")]
+        if let Some(trace) = inner.queued_trace.take() {
+            trace.emit("mic_end", "queue_revoked");
+        }
         inner.cancelled.store(true, Ordering::Release);
         self.standby_changed.notify_all();
         if inner.snapshot.active && inner.controller.is_none() {
+            #[cfg(feature = "local-voice-logs")]
+            if inner.snapshot.phase != "stopping" {
+                if let Some(trace) = inner.trace {
+                    trace.emit("mic_stop", stop_kind(_mode));
+                }
+            }
             inner.snapshot.phase = "stopping";
             inner.snapshot.message = "正在取消地址验证；不会在解析完成后启动采音。".into();
         }
         inner.controller.clone()
     }
     fn stop_mode(&self, mode: StopMode, timeout: Duration) -> MicSnapshot {
-        if let Some(controller) = self.cancel_preparation() {
+        if let Some(controller) = self.cancel_owned(None, mode) {
             let _ = controller.stop(mode, timeout);
             self.observe(&controller);
         }
@@ -758,20 +951,22 @@ impl MicrophoneManager {
     // KEYS must keep sending heartbeats while audio drains and remote stop
     // completes. request_stop schedules remote work; it never waits for it.
     pub(crate) fn request_drain_for(&self, owner: InputOwner) {
-        if let Some(controller) = self.cancel_owned(Some(owner)) {
-            let _ = controller.request_stop(StopMode::Drain(Duration::from_millis(500)));
+        let mode = StopMode::Drain(Duration::from_millis(500));
+        if let Some(controller) = self.cancel_owned(Some(owner), mode) {
+            let _ = controller.request_stop(mode);
             self.observe(&controller);
         }
     }
     pub fn request_drain(&self) {
-        if let Some(controller) = self.cancel_preparation() {
-            let _ = controller.request_stop(StopMode::Drain(Duration::from_millis(500)));
+        let mode = StopMode::Drain(Duration::from_millis(500));
+        if let Some(controller) = self.cancel_owned(None, mode) {
+            let _ = controller.request_stop(mode);
             self.observe(&controller);
         }
     }
     pub fn request_exit(&self) {
         self.disarm();
-        if let Some(controller) = self.cancel_preparation() {
+        if let Some(controller) = self.cancel_owned(None, StopMode::Immediate) {
             let _ = controller.request_stop(StopMode::Immediate);
             self.observe(&controller);
         }

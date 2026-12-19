@@ -119,6 +119,36 @@ pub trait SinkFactory: Send + Sync {
     fn open(&self) -> Result<Box<dyn Sink>, Error>;
 }
 
+#[cfg(feature = "local-voice-logs")]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum SessionResult {
+    Stopped,
+    Cancelled,
+    OutputFailed,
+    OutputTimedOut,
+    ConnectionFailed,
+    StreamInterrupted,
+    RemoteStopFailed,
+    WorkerFailed,
+}
+
+#[cfg(feature = "local-voice-logs")]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum DiagnosticEvent {
+    OutputReady,
+    Running,
+    FirstFrame,
+    StopRequested(StopMode),
+    LocalFinished,
+    RemotePending,
+    RemoteAcknowledged,
+    RemoteFailed,
+    Finished(SessionResult),
+}
+
+#[cfg(feature = "local-voice-logs")]
+type Observer = Box<dyn Fn(DiagnosticEvent) + Send + Sync>;
+
 struct State {
     phase: Phase,
     error: Option<String>,
@@ -127,15 +157,28 @@ struct State {
     sink: Option<Arc<dyn SinkControl>>,
     worker_done: bool,
     remote: RemoteStop,
+    #[cfg(feature = "local-voice-logs")]
+    diagnostic_running: bool,
+    #[cfg(feature = "local-voice-logs")]
+    diagnostic_failure: Option<SessionResult>,
 }
 struct Shared {
     state: Mutex<State>,
     changed: Condvar,
     cancel: AtomicBool,
     may_have_capture: AtomicBool,
+    #[cfg(feature = "local-voice-logs")]
+    diagnostics: Option<Observer>,
 }
 impl Shared {
+    #[cfg(test)]
     fn new() -> Self {
+        Self::with_observer(
+            #[cfg(feature = "local-voice-logs")]
+            None,
+        )
+    }
+    fn with_observer(#[cfg(feature = "local-voice-logs")] diagnostics: Option<Observer>) -> Self {
         Self {
             state: Mutex::new(State {
                 phase: Phase::Starting,
@@ -145,10 +188,22 @@ impl Shared {
                 sink: None,
                 worker_done: false,
                 remote: RemoteStop::NotRequired,
+                #[cfg(feature = "local-voice-logs")]
+                diagnostic_running: false,
+                #[cfg(feature = "local-voice-logs")]
+                diagnostic_failure: None,
             }),
             changed: Condvar::new(),
             cancel: AtomicBool::new(false),
             may_have_capture: AtomicBool::new(false),
+            #[cfg(feature = "local-voice-logs")]
+            diagnostics,
+        }
+    }
+    #[cfg(feature = "local-voice-logs")]
+    fn emit(&self, event: DiagnosticEvent) {
+        if let Some(observe) = &self.diagnostics {
+            observe(event);
         }
     }
     fn snapshot(&self) -> Snapshot {
@@ -167,6 +222,8 @@ impl Shared {
     }
     fn finalize(&self, s: &mut State) {
         if s.worker_done {
+            #[cfg(feature = "local-voice-logs")]
+            let terminal_before = s.phase.terminal();
             s.phase = if matches!(s.remote, RemoteStop::Pending) {
                 Phase::Stopping
             } else if s.error.is_some() || matches!(s.remote, RemoteStop::Failed(_)) {
@@ -174,6 +231,19 @@ impl Shared {
             } else {
                 Phase::Stopped
             };
+            #[cfg(feature = "local-voice-logs")]
+            if !terminal_before && s.phase.terminal() {
+                let result = if let Some(reason) = s.diagnostic_failure {
+                    reason
+                } else if matches!(s.remote, RemoteStop::Failed(_)) {
+                    SessionResult::RemoteStopFailed
+                } else if s.diagnostic_running {
+                    SessionResult::Stopped
+                } else {
+                    SessionResult::Cancelled
+                };
+                self.emit(DiagnosticEvent::Finished(result));
+            }
         }
         self.changed.notify_all();
     }
@@ -183,6 +253,18 @@ impl Shared {
     }
     fn done(&self, error: Option<Error>) {
         let mut s = self.state.lock().unwrap();
+        #[cfg(feature = "local-voice-logs")]
+        if !s.worker_done {
+            s.diagnostic_failure = error.as_ref().map(|error| match error {
+                Error::Audio(_) => SessionResult::OutputFailed,
+                Error::Network(_) if s.capture.is_some() => SessionResult::StreamInterrupted,
+                Error::Network(_) => SessionResult::ConnectionFailed,
+                _ => SessionResult::WorkerFailed,
+            });
+            if s.sink.is_some() {
+                self.emit(DiagnosticEvent::LocalFinished);
+            }
+        }
         s.worker_done = true;
         s.capture = None;
         if let Some(error) = error {
@@ -197,6 +279,10 @@ impl Shared {
             return;
         }
         if s.phase != Phase::Stopping || mode == StopMode::Immediate {
+            #[cfg(feature = "local-voice-logs")]
+            if s.phase != Phase::Stopping || s.mode != mode {
+                self.emit(DiagnosticEvent::StopRequested(mode));
+            }
             s.mode = mode;
         }
         s.phase = Phase::Stopping;
@@ -227,6 +313,8 @@ fn stop_remote(shared: &Arc<Shared>, network: &Arc<dyn Network>) {
         // Claim the single STOP and publish Pending together. The capture
         // worker can mark itself finished as soon as it returns from here.
         s.remote = RemoteStop::Pending;
+        #[cfg(feature = "local-voice-logs")]
+        shared.emit(DiagnosticEvent::RemotePending);
         s.phase = Phase::Stopping;
         shared.changed.notify_all();
     }
@@ -238,6 +326,12 @@ fn stop_remote(shared: &Arc<Shared>, network: &Arc<dyn Network>) {
         .spawn(move || {
             let result = network.stop();
             let mut s = shared.state.lock().unwrap();
+            #[cfg(feature = "local-voice-logs")]
+            shared.emit(if result.is_ok() {
+                DiagnosticEvent::RemoteAcknowledged
+            } else {
+                DiagnosticEvent::RemoteFailed
+            });
             s.remote = match result {
                 Ok(()) => RemoteStop::Acknowledged,
                 Err(error) => RemoteStop::Failed(error.to_string()),
@@ -247,6 +341,8 @@ fn stop_remote(shared: &Arc<Shared>, network: &Arc<dyn Network>) {
     {
         let mut s = on_failure.state.lock().unwrap();
         s.remote = RemoteStop::Failed(error.to_string());
+        #[cfg(feature = "local-voice-logs")]
+        on_failure.emit(DiagnosticEvent::RemoteFailed);
         on_failure.finalize(&mut s);
     }
 }
@@ -295,6 +391,23 @@ impl Microphone {
         )
     }
     pub fn start(&self) -> Result<(), Error> {
+        self.start_session(
+            #[cfg(feature = "local-voice-logs")]
+            None,
+        )
+    }
+    /// The observer must return promptly and must not call the controller.
+    #[cfg(feature = "local-voice-logs")]
+    pub fn start_with_diagnostics(
+        &self,
+        observe: impl Fn(DiagnosticEvent) + Send + Sync + 'static,
+    ) -> Result<(), Error> {
+        self.start_session(Some(Box::new(observe)))
+    }
+    fn start_session(
+        &self,
+        #[cfg(feature = "local-voice-logs")] diagnostics: Option<Observer>,
+    ) -> Result<(), Error> {
         let mut current = self.current.lock().unwrap();
         if current
             .as_ref()
@@ -302,7 +415,10 @@ impl Microphone {
         {
             return Err(Error::Busy);
         }
-        let shared = Arc::new(Shared::new());
+        let shared = Arc::new(Shared::with_observer(
+            #[cfg(feature = "local-voice-logs")]
+            diagnostics,
+        ));
         let worker_shared = shared.clone();
         let network = self.network.clone();
         let sinks = self.sinks.clone();
@@ -366,6 +482,10 @@ impl Microphone {
         }
         if !shared.cancel.swap(true, Ordering::AcqRel) {
             state.error = Some("Audio output: initialization timed out".into());
+            #[cfg(feature = "local-voice-logs")]
+            {
+                state.diagnostic_failure = Some(SessionResult::OutputTimedOut);
+            }
         }
         state.worker_done = true;
         shared.finalize(&mut state);
@@ -428,7 +548,12 @@ fn run(shared: &Arc<Shared>, network: &Arc<dyn Network>, sinks: &Arc<dyn SinkFac
         }
     };
     {
-        shared.state.lock().unwrap().sink = Some(sink.control());
+        let mut state = shared.state.lock().unwrap();
+        state.sink = Some(sink.control());
+        #[cfg(feature = "local-voice-logs")]
+        if !state.phase.terminal() {
+            shared.emit(DiagnosticEvent::OutputReady);
+        }
     }
     if shared.cancel.load(Ordering::Acquire) {
         sink.stop();
@@ -462,6 +587,11 @@ fn run(shared: &Arc<Shared>, network: &Arc<dyn Network>, sinks: &Arc<dyn SinkFac
         let mut s = shared.state.lock().unwrap();
         if !shared.cancel.load(Ordering::Acquire) {
             s.phase = Phase::Running;
+            #[cfg(feature = "local-voice-logs")]
+            {
+                s.diagnostic_running = true;
+                shared.emit(DiagnosticEvent::Running);
+            }
             shared.changed.notify_all();
             true
         } else {
@@ -477,6 +607,8 @@ fn run(shared: &Arc<Shared>, network: &Arc<dyn Network>, sinks: &Arc<dyn SinkFac
     // A radio packet can contain 60 ms of speech. After shutdown keep at
     // most that much already-authenticated PCM, without another socket read.
     let mut tail_left = 60 * 16 * 2;
+    #[cfg(feature = "local-voice-logs")]
+    let mut first_frame = true;
     loop {
         let draining = shared.cancel.load(Ordering::Acquire);
         if draining && (!was_running || shared.immediate_cancelled() || tail_left == 0) {
@@ -523,6 +655,11 @@ fn run(shared: &Arc<Shared>, network: &Arc<dyn Network>, sinks: &Arc<dyn SinkFac
                             failure = Some(e);
                         }
                         break;
+                    }
+                    #[cfg(feature = "local-voice-logs")]
+                    if first_frame {
+                        first_frame = false;
+                        shared.emit(DiagnosticEvent::FirstFrame);
                     }
                 }
             }

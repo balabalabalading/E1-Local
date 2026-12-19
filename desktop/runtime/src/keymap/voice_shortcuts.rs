@@ -207,6 +207,8 @@ impl Stroke {
 pub(super) struct Mapping<Emit: FnMut(u16, bool, u64) -> bool> {
     down: BTreeSet<u16>,
     held: Option<Stroke>,
+    #[cfg(feature = "local-voice-logs")]
+    held_trace: Option<crate::voice_log::Trace>,
     emit: Emit,
 }
 impl<Emit: FnMut(u16, bool, u64) -> bool> Mapping<Emit> {
@@ -214,6 +216,8 @@ impl<Emit: FnMut(u16, bool, u64) -> bool> Mapping<Emit> {
         Self {
             down: BTreeSet::new(),
             held: None,
+            #[cfg(feature = "local-voice-logs")]
+            held_trace: None,
             emit,
         }
     }
@@ -227,38 +231,92 @@ impl<Emit: FnMut(u16, bool, u64) -> bool> Mapping<Emit> {
     ) -> Result<Option<u16>, &'static str> {
         if !fresh_press(&mut self.down, code, value) {
             if code == MARK && value == 0 {
-                self.release_mark()?;
+                self.release_mark(false)?;
             }
             return Ok(None);
         }
         if !matches!(code, MARK | RECORD) {
             return Ok(Some(code));
         }
+        #[cfg(feature = "local-voice-logs")]
+        let trace = {
+            let trace = crate::voice_log::Trace::new();
+            trace.emit("shortcut_press", if code == MARK { "hold" } else { "tap" });
+            trace
+        };
+        #[cfg(feature = "local-voice-logs")]
+        let dispatch = |detail| trace.emit("shortcut_dispatch", detail);
         if !allowed() {
+            #[cfg(feature = "local-voice-logs")]
+            dispatch("permission_denied");
             return Err("发送快捷键失败，请检查辅助功能权限。");
         }
-        let shortcut = shortcuts.get(&code).ok_or("该按键的快捷键尚未配置。")?;
+        let Some(shortcut) = shortcuts.get(&code) else {
+            #[cfg(feature = "local-voice-logs")]
+            dispatch("missing_mapping");
+            return Err("该按键的快捷键尚未配置。");
+        };
         if code == MARK {
-            self.held = Some(Stroke::press(shortcut, None, &mut self.emit)?);
+            self.held = Some(
+                Stroke::press(shortcut, None, &mut self.emit).inspect_err(|_| {
+                    #[cfg(feature = "local-voice-logs")]
+                    dispatch("press_failed");
+                })?,
+            );
+            #[cfg(feature = "local-voice-logs")]
+            {
+                self.held_trace = Some(trace);
+                dispatch("pressed");
+            }
         } else {
             if self
                 .held
                 .as_ref()
                 .is_some_and(|held| held.pressed.iter().any(|&(key, _)| key == shortcut.key))
             {
+                #[cfg(feature = "local-voice-logs")]
+                dispatch("held_key_conflict");
                 return Ok(Some(code));
             }
-            let tap = Stroke::press(shortcut, self.held.as_ref(), &mut self.emit)?;
+            let tap =
+                Stroke::press(shortcut, self.held.as_ref(), &mut self.emit).inspect_err(|_| {
+                    #[cfg(feature = "local-voice-logs")]
+                    dispatch("press_failed");
+                })?;
             if !tap.release(&mut self.emit) {
+                #[cfg(feature = "local-voice-logs")]
+                dispatch("release_failed");
                 return Err("释放快捷键失败，请检查辅助功能权限。");
             }
+            #[cfg(feature = "local-voice-logs")]
+            dispatch("sent");
         }
         Ok(Some(code))
     }
 
-    fn release_mark(&mut self) -> Result<(), &'static str> {
+    #[cfg(feature = "local-voice-logs")]
+    pub(super) fn stream_ended(&self, cancelled: bool) {
+        if !cancelled {
+            self.held_trace
+                .unwrap_or_else(crate::voice_log::Trace::new)
+                .emit("shortcut_stream", "disconnected");
+        }
+    }
+
+    fn release_mark(&mut self, _cleanup: bool) -> Result<(), &'static str> {
         if let Some(held) = self.held.take() {
-            if !held.release(&mut self.emit) {
+            let released = held.release(&mut self.emit);
+            #[cfg(feature = "local-voice-logs")]
+            if let Some(trace) = self.held_trace.take() {
+                let detail = match (_cleanup, released) {
+                    (false, true) => "released",
+                    (false, false) => "release_failed",
+                    (true, true) => "cleanup_released",
+                    (true, false) => "cleanup_release_failed",
+                };
+                trace.emit("shortcut_release", detail);
+            }
+            if !released {
                 return Err("释放快捷键失败，请检查辅助功能权限。");
             }
         }
@@ -267,7 +325,7 @@ impl<Emit: FnMut(u16, bool, u64) -> bool> Mapping<Emit> {
 }
 impl<Emit: FnMut(u16, bool, u64) -> bool> Drop for Mapping<Emit> {
     fn drop(&mut self) {
-        let _ = self.release_mark();
+        let _ = self.release_mark(true);
     }
 }
 
@@ -443,6 +501,74 @@ mod tests {
             assert_eq!(
                 events,
                 [(key, 12, flag), (key, 12, 0), (key, 12, flag), (key, 12, 0)]
+            );
+        }
+    }
+
+    #[cfg(feature = "local-voice-logs")]
+    #[test]
+    fn voice_trace_records_anonymous_hold_and_cleanup_once() {
+        let settings = VoiceShortcuts::default().settings();
+        let mut mapping = Mapping::new(|_, _, _| true);
+        mapping
+            .event(MARK, 1, &settings.shortcuts, || true)
+            .unwrap();
+        let released = mapping.held_trace.unwrap();
+        mapping
+            .event(MARK, 2, &settings.shortcuts, || true)
+            .unwrap();
+        mapping
+            .event(MARK, 1, &settings.shortcuts, || true)
+            .unwrap();
+        mapping
+            .event(MARK, 0, &settings.shortcuts, || true)
+            .unwrap();
+        mapping
+            .event(MARK, 0, &settings.shortcuts, || true)
+            .unwrap();
+        mapping
+            .event(MARK, 1, &settings.shortcuts, || true)
+            .unwrap();
+        let cleanup = mapping.held_trace.unwrap();
+        drop(mapping);
+        assert_eq!(
+            crate::voice_log::events(released),
+            [
+                ("shortcut_press", "hold"),
+                ("shortcut_dispatch", "pressed"),
+                ("shortcut_release", "released"),
+            ]
+        );
+        assert_eq!(
+            crate::voice_log::events(cleanup),
+            [
+                ("shortcut_press", "hold"),
+                ("shortcut_dispatch", "pressed"),
+                ("shortcut_release", "cleanup_released"),
+            ]
+        );
+    }
+
+    #[cfg(feature = "local-voice-logs")]
+    #[test]
+    fn stream_loss_is_distinct_from_explicit_cleanup() {
+        let settings = VoiceShortcuts::default().settings();
+        for cancelled in [false, true] {
+            let mut mapping = Mapping::new(|_, _, _| true);
+            mapping
+                .event(MARK, 1, &settings.shortcuts, || true)
+                .unwrap();
+            let held = mapping.held_trace.unwrap();
+            mapping.stream_ended(cancelled);
+            drop(mapping);
+            let events = crate::voice_log::events(held);
+            assert_eq!(
+                events.contains(&("shortcut_stream", "disconnected")),
+                !cancelled
+            );
+            assert_eq!(
+                events.last(),
+                Some(&("shortcut_release", "cleanup_released"))
             );
         }
     }

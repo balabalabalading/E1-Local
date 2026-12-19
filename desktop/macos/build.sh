@@ -2,14 +2,35 @@
 # Run from anywhere. Always stage a new bundle to avoid shipping stale files.
 set -euo pipefail
 cd "$(dirname "$0")/../.."
-source desktop/macos/toolchain.sh
-build_runtime --release
+app_name="E1 Local.app"
+runtime_options=(--release)
+case "${1:-}" in
+    "")
+        [[ $# == 0 ]] || exit 2
+        source desktop/macos/toolchain.sh
+        root="${E1_BUNDLE_ROOT:-$out/release}"
+        sign_identity="${E1_SIGN_IDENTITY:--}"
+        ;;
+    --local-voice-logs)
+        [[ $# == 1 ]] || exit 2
+        source desktop/macos/toolchain.sh --local-voice-logs
+        root="$out"
+        app_name="E1 Local (Voice Logs).app"
+        sign_identity=-
+        runtime_options+=(--features local-voice-logs)
+        swift+=(-D LOCAL_VOICE_LOGS)
+        ;;
+    *)
+        echo "Usage: $0 or desktop/macos/build-local-voice.sh" >&2
+        exit 2
+        ;;
+esac
+build_runtime "${runtime_options[@]}"
 python="${E1_PYTHON:-$(command -v python3.11 || command -v python3)}"
 "$python" -c 'import tomllib' || { echo 'Set E1_PYTHON to Python 3.11 or later.' >&2; exit 2; }
-root="${E1_BUNDLE_ROOT:-$out/release}"
 mkdir -p "$root" "$out/AppIcon.iconset"
 stage=$(mktemp -d "$root/.e1-build.XXXXXXXX")
-bundle="$stage/E1 Local.app"
+bundle="$stage/$app_name"
 resources="$bundle/Contents/Resources"
 mkdir -p "$bundle/Contents/MacOS" "$resources"
 cp "$host/Info.plist" "$bundle/Contents/"
@@ -38,14 +59,14 @@ for pair in "desktop/runtime:$rust_target" "device/e1_wifi_agent:aarch64-unknown
 done
 "$python" "$host/Tools/notices.py" --host "$rust_target" "$resources/ThirdParty"
 cp "$resources/ThirdParty/README.txt" "$resources/THIRD-PARTY-NOTICES.txt"
-codesign --force --options runtime --sign "${E1_SIGN_IDENTITY:--}" --timestamp=none "$bundle"
+codesign --force --options runtime --sign "$sign_identity" --timestamp=none "$bundle"
 codesign --verify --strict "$bundle"
 # Replace only generated output. Retain the previous build if installation fails.
-if [[ -e "$root/E1 Local.app" || -L "$root/E1 Local.app" ]]; then
-    mv "$root/E1 Local.app" "$stage/previous.app"
+if [[ -e "$root/$app_name" || -L "$root/$app_name" ]]; then
+    mv "$root/$app_name" "$stage/previous.app"
 fi
-if ! mv "$bundle" "$root/E1 Local.app"; then
-    if [[ -e "$stage/previous.app" ]]; then mv "$stage/previous.app" "$root/E1 Local.app"; fi
+if ! mv "$bundle" "$root/$app_name"; then
+    if [[ -e "$stage/previous.app" ]]; then mv "$stage/previous.app" "$root/$app_name"; fi
     exit 1
 fi
 if [[ -e "$stage/previous.app" ]]; then
@@ -53,4 +74,4 @@ if [[ -e "$stage/previous.app" ]]; then
 else
     rmdir "$stage"
 fi
-echo "$root/E1 Local.app"
+echo "$root/$app_name"
