@@ -17,11 +17,11 @@ int main(void) {
     assert(!strstr(state, "tlsCaDer") && !strstr(state, "\"token\":") && !strstr(state, "fingerprint"));
     // Physical keys only send shortcuts. Invalid updates must never touch preferences.
     if (!strstr(state, "\"4\":\"shortcut\"") || !strstr(state, "\"2\":\"shortcut\"") ||
-        !strstr(state, "\"3\":\"none\"") || !strstr(state, "\"5\":\"none\"") ||
-        !strstr(state, "\"6\":\"none\"")) return 45;
+        !strstr(state, "\"3\":\"shortcut\"") ||
+        !strstr(state, "\"5\":\"none\"") || !strstr(state, "\"6\":\"none\"")) return 45;
     if (!strstr(state, "\"adbStatus\":\"unchecked\"")) return 46;
     e1_free(state);
-    bad = e1_call("{\"action\":\"setVoiceShortcuts\",\"toggle\":{\"key\":63,\"modifiers\":[]},\"hold\":{\"key\":63,\"modifiers\":[]}}");
+    bad = e1_call("{\"action\":\"setVoiceShortcuts\",\"toggle\":{\"key\":63,\"modifiers\":[]},\"hold\":{\"key\":63,\"modifiers\":[]},\"stop\":{\"key\":36,\"modifiers\":[]}}");
     if (!bad || !strstr(bad, "\"error\"") || strstr(bad, "请求参数无效")) return 47;
     e1_free(bad);
     // A late UI task must not re-arm capture after the screen goes to sleep.

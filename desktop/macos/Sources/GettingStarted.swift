@@ -293,7 +293,7 @@ struct GettingStarted: View {
         }
         PanelCard {
             row(2, VoiceInputCopy.guideKeys,
-                "开启后接管除锁屏键外的 E1 按键。录音与暂停键按一次开始，再按一次结束，MARK 键按住说话。") {
+                "开启后接管除锁屏键外的 E1 按键。默认用录音与暂停键切换持续说话，按住 MARK 键说话，STOP 键发送回车。") {
                 inputAction(page: .keys)
             }
         }

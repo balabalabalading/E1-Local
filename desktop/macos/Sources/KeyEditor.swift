@@ -13,7 +13,7 @@ struct KeySettingsView: View {
             PanelCard {
                 Label("需要「辅助功能」权限才能发送快捷键", systemImage: "exclamationmark.triangle.fill")
                     .font(Theme.heading).foregroundStyle(.orange)
-                HelpText("允许 E1 Local 模拟按下微信输入法快捷键后，E1 按键才能触发语音输入。")
+                HelpText("允许 E1 Local 模拟键盘事件后，E1 按键才能发送快捷键。")
                 HStack {
                     Button("申请权限…") { AccessCheck.requestAccessibility() }
                         .buttonStyle(.borderedProminent)
@@ -44,10 +44,12 @@ struct KeySettingsView: View {
                 Button("打开语音输入设置…") { model.pane = .voice }.buttonStyle(.link)
             }
         }
-        PanelCard(title: "微信输入法快捷键对照") {
-            HelpText("两项快捷键都需与微信输入法中的设置一致。")
+        PanelCard(title: "按键映射") {
+            HelpText("按下实体键时按住对应快捷键，松开时释放。")
             Grid(alignment: .leading, horizontalSpacing: 10, verticalSpacing: 8) {
                 shortcutRow(.toggle)
+                Divider().gridCellUnsizedAxes(.horizontal)
+                shortcutRow(.stop)
                 Divider().gridCellUnsizedAxes(.horizontal)
                 shortcutRow(.hold)
             }
@@ -61,12 +63,8 @@ struct KeySettingsView: View {
 
     private func shortcutRow(_ action: VoiceShortcutAction) -> some View {
         GridRow {
-            VStack(alignment: .leading, spacing: 3) {
-                Text(action.button).font(Theme.heading)
-                Text(action.instruction).font(.callout).foregroundStyle(.secondary)
-                    .fixedSize(horizontal: false, vertical: true)
-            }
-            .frame(maxWidth: .infinity, alignment: .leading)
+            Text(action.button).font(Theme.heading)
+                .frame(maxWidth: .infinity, alignment: .leading)
             Text(mappings[action].voiceLabel)
                 .font(.caption.monospaced()).multilineTextAlignment(.trailing)
                 .fixedSize(horizontal: false, vertical: true)
@@ -80,7 +78,7 @@ struct KeySettingsView: View {
     }
 
     private func save(_ mappings: VoiceShortcutMappings) {
-        model.setVoiceShortcuts(toggle: mappings.toggle, hold: mappings.hold)
+        model.setVoiceShortcuts(toggle: mappings.toggle, hold: mappings.hold, stop: mappings.stop)
     }
 }
 
@@ -127,7 +125,7 @@ private struct VoiceShortcutEditor: View {
         VStack(alignment: .leading, spacing: 16) {
             VStack(alignment: .leading, spacing: 5) {
                 Text("编辑\(action.button)快捷键").font(.title3.bold())
-                HelpText("选择与微信输入法中「\(action == .toggle ? "持续说话" : "按住说话")」相同的快捷键。")
+                HelpText("选择按下该实体按键时要发送的快捷键。")
             }
             Picker("类型", selection: $kind) {
                 Text("单键").tag(Kind.single)
@@ -152,7 +150,7 @@ private struct VoiceShortcutEditor: View {
             if missingModifier {
                 HelpText("组合键需要至少一个修饰键。")
             } else if updated.conflicts {
-                HelpText("两个实体按键需使用不同的快捷键。")
+                HelpText("不同实体按键需使用不同的快捷键。")
             } else {
                 LabeledContent("快捷键", value: proposed.voiceLabel)
             }

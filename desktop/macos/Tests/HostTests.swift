@@ -229,20 +229,26 @@ import AVFoundation
         precondition(buttonOnly.receivedKeyDetail == "录音与暂停键")
         buttonOnly.consume(try fixture(live: false, listening: true, channel: false, lastKey: 2))
         precondition(buttonOnly.receivedKeyDetail == "MARK 键")
-        buttonOnly.consume(try fixture(live: false, listening: true, channel: false, lastKey: 3))
+        let stopCode = VoiceShortcutAction.stop.rawValue
+        buttonOnly.consume(try fixture(live: false, listening: true, channel: false, lastKey: Int(stopCode)))
+        precondition(buttonOnly.receivedKeyDetail == "STOP 键")
+        buttonOnly.consume(try fixture(live: false, listening: true, channel: false, lastKey: 5))
         precondition(buttonOnly.receivedKeyDetail?.contains("未映射") == true)
         buttonOnly.consume(try fixture(live: false, channel: false))
         precondition(buttonOnly.receivedKeyDetail == nil && !buttonOnly.canTryVoice)
         buttonOnly.setKeys(false)
-        precondition(preset.bindings == ["2":"shortcut", "3":"none", "4":"shortcut", "5":"none", "6":"none"])
-        let payload = try JSONEncoder().encode(SetVoiceShortcuts(toggle: VoiceShortcutMappings.defaults.toggle, hold: VoiceShortcutMappings.defaults.hold))
+        precondition(preset.bindings.filter { $0.value == "shortcut" }.keys.sorted() == ["2", "4", stopCode].sorted())
+        let mappings = VoiceShortcutMappings.defaults
+        let payload = try JSONEncoder().encode(SetVoiceShortcuts(toggle: mappings.toggle, hold: mappings.hold, stop: mappings.stop))
         let mappingRequest = try JSONSerialization.jsonObject(with: payload) as! [String: Any]
         precondition(mappingRequest["action"] as? String == "setVoiceShortcuts")
         precondition((mappingRequest["toggle"] as? [String:Any])?["key"] as? Int == 9)
         precondition((mappingRequest["hold"] as? [String:Any])?["key"] as? Int == 63)
-        precondition(preset.shortcuts == ["2":Shortcut(key:63, modifiers:[]), "4":Shortcut(key:9, modifiers:[62,55])])
+        precondition((mappingRequest["stop"] as? [String:Any])?["key"] as? Int == 36)
+        precondition(preset.shortcuts == ["2": Shortcut(key: 63, modifiers: []), "4": Shortcut(key: 9, modifiers: [62, 55]),
+                                         stopCode: Shortcut(key: 36, modifiers: [])])
         let abi = try await Native.call(Command("status"))
-        precondition(abi.keys.settings.bindings == preset.bindings && abi.keys.settings.shortcuts.count == 2
+        precondition(abi.keys.settings.bindings == preset.bindings && abi.keys.settings.shortcuts.keys == preset.shortcuts.keys
                       && abi.keys.settings.needsAccess && !abi.keys.settings.needsAudio && abi.usb.adbStatus == .unchecked)
         precondition(elapsed(3601) == "1:00:01")
         model.consume(try fixture(live: true))
