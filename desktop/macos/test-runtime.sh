@@ -7,7 +7,7 @@ case "${1:-}" in
 esac
 for crate in shared/tls shared/pairing shared/voice desktop/core desktop/audio desktop/usb desktop/service desktop/transfer desktop/microphone desktop/runtime device/e1_wifi_agent; do
   printf 'Testing %s\n' "$crate"
-  if [[ "$crate" == desktop/transfer && "${1:-}" == --ci ]]; then
+  if [[ ( "$crate" == desktop/transfer || "$crate" == desktop/runtime ) && "${1:-}" == --ci ]]; then
     # The default local run includes all real-clock recovery tests.
     cargo test --locked --manifest-path "$crate/Cargo.toml" -- --skip local_timing::
   else
