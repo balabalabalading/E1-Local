@@ -50,10 +50,14 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
+          failed=0
           for crate in shared/tls shared/pairing shared/voice desktop/core desktop/audio desktop/usb desktop/service desktop/transfer desktop/microphone desktop/runtime; do
-            cargo check --locked --manifest-path "$crate/Cargo.toml" --all-targets
-            cargo test --locked --manifest-path "$crate/Cargo.toml" -- --skip local_timing::
+            echo "::group::$crate"
+            cargo check --locked --manifest-path "$crate/Cargo.toml" --all-targets || failed=1
+            cargo test --locked --no-fail-fast --manifest-path "$crate/Cargo.toml" -- --skip local_timing:: || failed=1
+            echo "::endgroup::"
           done
+          exit "$failed"
       - name: Verify release runtime excludes private voice logging
         shell: bash
         run: |
