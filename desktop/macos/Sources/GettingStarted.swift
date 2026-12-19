@@ -281,7 +281,7 @@ struct GettingStarted: View {
         PanelCard {
             row(3, "自动同步新录音",
                 model.connected ? "开启后空闲时每分钟检查一次，只同步此后完成的录音。已有录音仍需手动选择。" : "读取到 E1 的录音清单后，可以开启自动同步。") {
-                Toggle("自动同步新录音", isOn: Binding(get: { model.autoSync }, set: model.automatic))
+                Toggle("自动同步新录音", isOn: Binding(get: { model.autoSync }, set: { model.automatic($0) }))
                     .labelsHidden().toggleStyle(.switch).disabled(!model.autoSync && (!model.connected || model.working))
             }
         }
