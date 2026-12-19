@@ -6,6 +6,13 @@
 # Rust build output
 **/target/
 
+# Local Windows builds, IDE state and diagnostics
+desktop/windows/**/bin/
+desktop/windows/**/obj/
+desktop/windows/**/.vs/
+desktop/windows/**/*.user
+E1-diagnostics*.json
+
 # Local exports, audio captures, and import state
 *.mov
 *.MOV

@@ -294,6 +294,26 @@ pub fn check_saved_connection(cancelled: &dyn Fn() -> bool) -> ConnectionSnapsho
     }
 }
 
+// Diagnostics stop at an authenticated PING. Never request a listing, downgrade
+// to a legacy session, or expose the addresses and secrets held by Pairing.
+#[cfg(any(windows, test))]
+pub(crate) fn diagnose_wifi(path: &Path, cancelled: &dyn Fn() -> bool) -> crate::windows::Wifi {
+    use crate::windows::Wifi;
+    let pairing = match load_pairing(path) {
+        Ok(pairing) if pairing.tls.is_some() => pairing,
+        Ok(_) | Err(PairingFailure::Invalid) => return Wifi::Invalid,
+        Err(PairingFailure::Missing) => return Wifi::Unpaired,
+        Err(PairingFailure::Unreadable) => return Wifi::Unavailable,
+    };
+    let resolver = resolution::EndpointResolver::new(pairing, Duration::from_secs(5));
+    match resolver.resolve(resolver.cached(), cancelled) {
+        Ok(_) => Wifi::Connected,
+        Err(Error::Authentication) => Wifi::Rejected,
+        Err(Error::Io(_)) => Wifi::Unreachable,
+        Err(_) => Wifi::Unavailable,
+    }
+}
+
 pub(crate) struct ImportContext {
     pub fingerprint: String,
     resolver: resolution::EndpointResolver,

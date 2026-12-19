@@ -1,0 +1,194 @@
+<Window x:Class="E1Local.MainWindow"
+        xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        Title="E1 Local" Width="840" Height="690" MinWidth="680" MinHeight="490"
+        FontFamily="Segoe UI, Microsoft YaHei UI" FontSize="14" Foreground="#182C30"
+        Background="#F4F7F7" WindowStartupLocation="CenterScreen"
+        UseLayoutRounding="True" TextOptions.TextFormattingMode="Display">
+    <Window.Resources>
+        <Style TargetType="Button">
+            <Setter Property="Foreground" Value="#244641"/>
+            <Setter Property="Background" Value="White"/>
+            <Setter Property="BorderBrush" Value="#C3D2D0"/>
+            <Setter Property="Padding" Value="15,8"/>
+            <Setter Property="MinHeight" Value="36"/>
+            <Setter Property="Cursor" Value="Hand"/>
+            <Setter Property="Template">
+                <Setter.Value>
+                    <ControlTemplate TargetType="Button">
+                        <Border x:Name="Surface" Background="{TemplateBinding Background}" CornerRadius="6"
+                                BorderBrush="{TemplateBinding BorderBrush}" BorderThickness="1"
+                                Padding="{TemplateBinding Padding}">
+                            <ContentPresenter HorizontalAlignment="Center" VerticalAlignment="Center"
+                                              RecognizesAccessKey="True" />
+                        </Border>
+                        <ControlTemplate.Triggers>
+                            <Trigger Property="IsMouseOver" Value="True">
+                                <Setter TargetName="Surface" Property="Opacity" Value="0.84"/>
+                            </Trigger>
+                            <Trigger Property="IsKeyboardFocused" Value="True">
+                                <Setter TargetName="Surface" Property="BorderBrush" Value="#275EC3"/>
+                                <Setter TargetName="Surface" Property="BorderThickness" Value="2"/>
+                            </Trigger>
+                            <Trigger Property="IsPressed" Value="True">
+                                <Setter TargetName="Surface" Property="Opacity" Value="0.66"/>
+                            </Trigger>
+                            <Trigger Property="IsEnabled" Value="False">
+                                <Setter TargetName="Surface" Property="Opacity" Value="0.48"/>
+                            </Trigger>
+                        </ControlTemplate.Triggers>
+                    </ControlTemplate>
+                </Setter.Value>
+            </Setter>
+        </Style>
+        <Style TargetType="TabItem">
+            <Setter Property="Padding" Value="17,10"/>
+            <Setter Property="Template">
+                <Setter.Value>
+                    <ControlTemplate TargetType="TabItem">
+                        <Border x:Name="Tab" Padding="{TemplateBinding Padding}" Background="Transparent"
+                                BorderThickness="0,0,0,3" BorderBrush="Transparent">
+                            <ContentPresenter ContentSource="Header" RecognizesAccessKey="True"/>
+                        </Border>
+                        <ControlTemplate.Triggers>
+                            <Trigger Property="IsSelected" Value="True">
+                                <Setter TargetName="Tab" Property="BorderBrush" Value="#097368"/>
+                                <Setter Property="Foreground" Value="#075D55"/>
+                                <Setter Property="FontWeight" Value="SemiBold"/>
+                            </Trigger>
+                            <Trigger Property="IsMouseOver" Value="True">
+                                <Setter TargetName="Tab" Property="Background" Value="#E7EFEE"/>
+                            </Trigger>
+                            <Trigger Property="IsKeyboardFocused" Value="True">
+                                <Setter TargetName="Tab" Property="Background" Value="#DDEAF3"/>
+                            </Trigger>
+                        </ControlTemplate.Triggers>
+                    </ControlTemplate>
+                </Setter.Value>
+            </Setter>
+        </Style>
+        <Style x:Key="Heading" TargetType="TextBlock">
+            <Setter Property="FontSize" Value="22"/>
+            <Setter Property="FontWeight" Value="SemiBold"/>
+            <Setter Property="Margin" Value="0,0,0,8"/>
+        </Style>
+        <Style x:Key="Body" TargetType="TextBlock">
+            <Setter Property="Foreground" Value="#4F6469"/>
+            <Setter Property="TextWrapping" Value="Wrap"/>
+            <Setter Property="LineHeight" Value="23"/>
+        </Style>
+    </Window.Resources>
+    <Border x:Name="ClientArea" Background="{Binding Background, RelativeSource={RelativeSource AncestorType=Window}}">
+    <Grid Margin="28,22,28,20">
+        <Grid.RowDefinitions>
+            <RowDefinition Height="Auto"/>
+            <RowDefinition Height="*"/>
+            <RowDefinition Height="Auto"/>
+        </Grid.RowDefinitions>
+        <DockPanel Margin="0,0,0,15">
+            <Border Background="#07675F" Width="38" Height="38" CornerRadius="10" Margin="0,0,12,0">
+                <Path Stroke="White" StrokeThickness="2.3" HorizontalAlignment="Center" VerticalAlignment="Center"
+                      StrokeStartLineCap="Round" StrokeEndLineCap="Round"
+                      Data="M1,9 L1,13 M6,5 L6,17 M11,1 L11,21 M16,7 L16,15 M21,9 L21,13"/>
+            </Border>
+            <TextBlock Text="E1 Local" FontSize="23" FontWeight="SemiBold" VerticalAlignment="Center"/>
+            <TextBlock x:Name="RuntimeLabel" HorizontalAlignment="Right" VerticalAlignment="Center"
+                       Foreground="#526968" TextWrapping="Wrap"/>
+        </DockPanel>
+        <TabControl x:Name="Pages" Grid.Row="1" BorderThickness="0" Background="Transparent" Padding="0,15,0,0">
+            <TabItem Header="设备诊断">
+                <Grid TextElement.FontWeight="Normal" TextElement.Foreground="#182C30">
+                    <Grid.RowDefinitions>
+                        <RowDefinition Height="Auto"/>
+                        <RowDefinition Height="*"/>
+                        <RowDefinition Height="Auto"/>
+                    </Grid.RowDefinitions>
+                    <StackPanel Margin="0,8,0,16">
+                        <TextBlock Style="{StaticResource Heading}" Text="设备诊断"/>
+                        <TextBlock Style="{StaticResource Body}" Text="检查 USB 调试、已配对的 Wi-Fi 连接和虚拟声卡两端。不会写入 E1、开麦或发送快捷键。"/>
+                    </StackPanel>
+                    <Border Grid.Row="1" Background="White" BorderBrush="#DBE5E3" BorderThickness="1" CornerRadius="10">
+                        <Grid>
+                            <StackPanel x:Name="Empty" VerticalAlignment="Center" Margin="22,8">
+                                <TextBlock x:Name="Hint" Text="准备好后，点击「开始诊断」" FontSize="18"
+                                           FontWeight="SemiBold" TextAlignment="Center" TextWrapping="Wrap"/>
+                                <TextBlock x:Name="Explanation" Margin="0,10,0,0" Style="{StaticResource Body}"
+                                           TextAlignment="Center" Text="可先用数据线连接已解锁的 E1。没有连接设备时，也能检查电脑的音频配置。"/>
+                            </StackPanel>
+                            <ScrollViewer x:Name="Results" Visibility="Collapsed" VerticalScrollBarVisibility="Auto">
+                                <ItemsControl x:Name="Checks" Margin="18,4">
+                                    <ItemsControl.ItemTemplate>
+                                        <DataTemplate>
+                                            <Border BorderBrush="#EDF1F0" BorderThickness="0,0,0,1" Padding="0,7">
+                                                <Grid>
+                                                    <Grid.ColumnDefinitions>
+                                                        <ColumnDefinition Width="136"/>
+                                                        <ColumnDefinition Width="98"/>
+                                                        <ColumnDefinition Width="*"/>
+                                                    </Grid.ColumnDefinitions>
+                                                    <TextBlock FontWeight="SemiBold" Text="{Binding Name}" VerticalAlignment="Center"/>
+                                                    <TextBlock Grid.Column="1" Text="{Binding State}" VerticalAlignment="Center">
+                                                        <TextBlock.Style>
+                                                            <Style TargetType="TextBlock">
+                                                                <Setter Property="Foreground" Value="#586C70"/>
+                                                                <Style.Triggers>
+                                                                    <DataTrigger Binding="{Binding State}" Value="通过">
+                                                                        <Setter Property="Foreground" Value="#087064"/>
+                                                                    </DataTrigger>
+                                                                    <DataTrigger Binding="{Binding State}" Value="已发现">
+                                                                        <Setter Property="Foreground" Value="#087064"/>
+                                                                    </DataTrigger>
+                                                                    <DataTrigger Binding="{Binding State}" Value="需授权">
+                                                                        <Setter Property="Foreground" Value="#8F5108"/>
+                                                                    </DataTrigger>
+                                                                    <DataTrigger Binding="{Binding State}" Value="未通过">
+                                                                        <Setter Property="Foreground" Value="#A33832"/>
+                                                                    </DataTrigger>
+                                                                </Style.Triggers>
+                                                            </Style>
+                                                        </TextBlock.Style>
+                                                    </TextBlock>
+                                                    <TextBlock Grid.Column="2" Style="{StaticResource Body}" Text="{Binding Advice}"/>
+                                                </Grid>
+                                            </Border>
+                                        </DataTemplate>
+                                    </ItemsControl.ItemTemplate>
+                                </ItemsControl>
+                            </ScrollViewer>
+                        </Grid>
+                    </Border>
+                    <DockPanel Grid.Row="2" Margin="0,16,0,0">
+                        <Button x:Name="Run" DockPanel.Dock="Right" Background="#096B61" BorderBrush="#096B61"
+                                Foreground="White" Content="开始诊断" IsDefault="True" Click="OnRun"/>
+                        <Button x:Name="Export" DockPanel.Dock="Right" Margin="0,0,10,0" Content="导出脱敏报告"
+                                Click="OnExport" IsEnabled="False"/>
+                        <TextBlock x:Name="Progress" VerticalAlignment="Center" TextWrapping="Wrap" Margin="0,0,10,0"
+                                   AutomationProperties.LiveSetting="Polite" Foreground="#526968" Text="尚未检查"/>
+                    </DockPanel>
+                </Grid>
+            </TabItem>
+            <TabItem Header="使用指南">
+                <ScrollViewer VerticalScrollBarVisibility="Auto">
+                    <StackPanel Margin="4,14">
+                        <TextBlock Style="{StaticResource Heading}" Text="连接录音笔"/>
+                        <TextBlock Style="{StaticResource Body}" Text="用支持数据传输的 USB 线连接 E1，解锁设备并检查 USB 调试开关。只读检查不会请求授权，也不会更改驱动或影响设备文件。"/>
+                        <TextBlock Style="{StaticResource Heading}" Margin="0,28,0,8" Text="检查无线连接"/>
+                        <TextBlock Style="{StaticResource Body}" Text="如果这台电脑已有加密配对，请让 E1 与电脑连接同一 Wi-Fi。没有配对时，无线认证会显示「未测试」。"/>
+                        <TextBlock Style="{StaticResource Heading}" Margin="0,28,0,8" Text="查看和保存结果"/>
+                        <TextBlock Style="{StaticResource Body}" Text="在「设备诊断」中点击「开始诊断」。完成后可预览报告并另存为 JSON 文件。报告不会自动上传，也不包含录音内容、设备名称、地址或本机路径。"/>
+                    </StackPanel>
+                </ScrollViewer>
+            </TabItem>
+            <TabItem Header="关于">
+                <StackPanel Margin="4,14">
+                    <TextBlock Style="{StaticResource Heading}" Text="E1 Local for Windows"/>
+                    <TextBlock x:Name="VersionLabel" Style="{StaticResource Body}"/>
+                    <TextBlock Margin="0,20,0,0" Style="{StaticResource Body}" Text="当前开发版提供只读设备诊断。关闭窗口后可从通知区域重新打开，右键单击托盘图标即可退出。"/>
+                </StackPanel>
+            </TabItem>
+        </TabControl>
+        <TextBlock Grid.Row="2" Margin="0,16,0,0" FontSize="12" Foreground="#516868"
+                   Text="所有检查均在本机完成。报告仅在手动保存时写入磁盘。"/>
+    </Grid>
+    </Border>
+</Window>

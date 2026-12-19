@@ -14,6 +14,17 @@ AGENT_HASH = '0b88989134b7337d2563137cca86dcfea325ed581da3b207071a4606474f31ba'
 VIDEO = 'desktop/macos/Resources/usb-guide.mp4'
 VIDEO_HASH = '28c8cd8414407bf7697f854263322023fbef211287bc9df4317b254e9725f07e'
 BUG_TEMPLATES = {'.github/ISSUE_TEMPLATE/bug_report.yml', '.github/ISSUE_TEMPLATE/bug_report.md'}
+WINDOWS_BUILD = {'.gitattributes', '.github/workflows/native-windows.yml', 'global.json'}
+WINDOWS_SOURCE = {
+    'desktop/windows/Host/' + name for name in (
+        'E1Local.csproj', 'app.manifest', 'App.xaml', 'App.xaml.cs', 'MainWindow.xaml',
+        'MainWindow.xaml.cs', 'Native.cs', 'Diagnostics.cs',
+    )
+} | {
+    'desktop/windows/Tests/' + name for name in (
+        'Contract.cs', 'Contract.csproj', 'Smoke.cs', 'Smoke.csproj', 'test_windows_source.py',
+    )
+}
 DOCUMENTS = {
     VIDEO,
     'README.md', 'LICENSE', 'CONTRIBUTING.md', 'CHANGELOG.md', 'SECURITY.md', '.gitignore',
@@ -36,6 +47,8 @@ def selected(name):
     path = PurePosixPath(name)
     if path.is_absolute() or '..' in path.parts or str(path) != name:
         return False
+    if name in WINDOWS_BUILD or name in WINDOWS_SOURCE:
+        return True
     if name in DOCUMENTS or name in BUG_TEMPLATES or name in (AGENT, 'desktop/voice-profile.rs'):
         return True
     if any(part.startswith('.') or part in {'target', 'node_modules'} for part in path.parts):
@@ -55,6 +68,8 @@ def validate(name, mode, data):
     if name == AGENT:
         if hashlib.sha256(data).hexdigest() != AGENT_HASH:
             raise ValueError('Unexpected E1 binary. Review its source before updating the allowlist.')
+    elif name.endswith(('.sh', '.sh.in')) and b'\r' in data:
+        raise ValueError(f'Expected LF line endings in {name}')
     elif name == VIDEO:
         if hashlib.sha256(data).hexdigest() != VIDEO_HASH:
             raise ValueError('Unexpected onboarding clip. Only the reviewed redacted export can be included.')
@@ -99,6 +114,10 @@ def read_commit(revision):
             files[name] = data
             modes[name] = int(mode, 8)
     missing = (DOCUMENTS | {AGENT, 'desktop/macos/Sources/App.swift', 'desktop/runtime/Cargo.lock'}) - set(files)
+    if WINDOWS_BUILD.intersection(files):
+        missing.update(WINDOWS_BUILD.difference(files))
+    if WINDOWS_SOURCE.intersection(files):
+        missing.update((WINDOWS_BUILD | WINDOWS_SOURCE).difference(files))
     for crate in ('microphone', 'runtime'):
         manifest = files.get(f'desktop/{crate}/Cargo.toml', b'')
         if b'../voice-profile.rs' in manifest and 'desktop/voice-profile.rs' not in files:

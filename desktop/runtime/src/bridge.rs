@@ -6,17 +6,9 @@ use crate::{
 };
 use serde::Deserialize;
 use serde_json::{json, Value};
-use std::ffi::{c_char, CStr, CString};
 use std::path::PathBuf;
 use std::sync::OnceLock;
 
-// The menu subscribes once. No PCM, key codes or secrets cross this
-// notification; workers only ask the main actor to request fresh state.
-static INPUT_OBSERVER: OnceLock<extern "C" fn()> = OnceLock::new();
-#[no_mangle]
-pub extern "C" fn e1_observe_input(observer: extern "C" fn()) {
-    let _ = INPUT_OBSERVER.set(observer);
-}
 #[cfg(voice_logs)]
 #[no_mangle]
 pub extern "C" fn e1_voice_input_log(event: u8) {
@@ -69,12 +61,6 @@ pub extern "C" fn e1_voice_demand_discard(token: u64) {
 #[no_mangle]
 pub extern "C" fn e1_voice_log_flush() {
     crate::voice_log::flush();
-}
-
-pub(crate) fn notify_input() {
-    if let Some(post) = INPUT_OBSERVER.get() {
-        post();
-    }
 }
 
 #[derive(Deserialize)]
@@ -320,34 +306,9 @@ pub extern "C" fn e1_register_bluetooth_keys(callback: direct::Connector) {
 pub extern "C" fn e1_register_bluetooth(callback: direct::Connector) {
     let _ = direct::CONNECT.set(callback);
 }
-/// # Safety
-/// Supply null or a NUL-terminated UTF-8 string for the duration of this call.
-#[no_mangle]
-pub unsafe extern "C" fn e1_call(request: *const c_char) -> *mut c_char {
-    let result = std::panic::catch_unwind(|| -> Result<Value, String> {
-        if request.is_null() {
-            return Err("请求为空。".into());
-        }
-        let bytes = unsafe { CStr::from_ptr(request) }.to_bytes();
-        if bytes.len() > 32768 {
-            return Err("请求过长。".into());
-        }
-        let input: Request = serde_json::from_slice(bytes).map_err(|_| "请求参数无效。")?;
-        Runtime::shared().run(input)
-    })
-    .unwrap_or_else(|_| Err("操作意外中断，请重新连接。".into()));
-    let value = result.unwrap_or_else(|error| json!({"error":error}));
-    CString::new(value.to_string())
-        .unwrap_or_default()
-        .into_raw()
-}
-/// # Safety
-/// Only pass null or a still-owned response returned by e1_call.
-#[no_mangle]
-pub unsafe extern "C" fn e1_free(reply: *mut c_char) {
-    if !reply.is_null() {
-        drop(unsafe { CString::from_raw(reply) });
-    }
+pub(crate) fn dispatch(bytes: &[u8]) -> Result<Value, String> {
+    let input: Request = serde_json::from_slice(bytes).map_err(|_| "请求参数无效。")?;
+    Runtime::shared().run(input)
 }
 
 #[cfg(all(test, voice_logs))]

@@ -105,7 +105,7 @@ fn tls_error(error: e1_tls::Error) -> Error {
 
 #[derive(Debug)]
 enum Connection {
-    Plain(TcpStream),
+    Plain(e1_tls::TransportSocket),
     Tls(Box<OwnedTlsStream>),
 }
 impl Connection {
@@ -114,9 +114,9 @@ impl Connection {
         // socket option, never for plaintext reads or writes.
         self.shutdown_handle()?.set_read_timeout(Some(timeout))
     }
-    fn shutdown_handle(&self) -> io::Result<e1_tls::Socket> {
+    fn shutdown_handle(&self) -> io::Result<e1_tls::TransportSocket> {
         match self {
-            Self::Plain(socket) => socket.try_clone().map(Into::into),
+            Self::Plain(socket) => socket.try_clone(),
             Self::Tls(stream) => stream.shutdown_handle(),
         }
     }
@@ -569,7 +569,7 @@ impl Client {
             let socket = TcpStream::connect_timeout(&self.address, self.timeout)?;
             socket.set_read_timeout(Some(self.timeout))?;
             socket.set_write_timeout(Some(self.timeout))?;
-            Connection::Plain(socket)
+            Connection::Plain(e1_tls::Socket::from(socket).into())
         };
         let mut nonce = [0; 32];
         getrandom::fill(&mut nonce).map_err(|_| Error::Random)?;
@@ -757,7 +757,7 @@ impl std::error::Error for MicOpenError {
 }
 
 #[derive(Clone, Debug)]
-pub struct MicControl(std::sync::Arc<e1_tls::Socket>);
+pub struct MicControl(std::sync::Arc<e1_tls::TransportSocket>);
 impl MicControl {
     pub fn close(&self) -> io::Result<()> {
         match self.0.shutdown(std::net::Shutdown::Both) {

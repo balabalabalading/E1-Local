@@ -11,5 +11,8 @@ publish = false
 socket2 = "0.6.5"
 rustls = { version = "0.23.40", default-features = false, features = ["std", "ring"] }
 
+[target.'cfg(windows)'.dependencies]
+windows-sys = { version = "0.61.2", features = ["Win32_Networking_WinSock"] }
+
 [dev-dependencies]
 rcgen = { version = "=0.13.2", default-features = false, features = ["crypto", "ring"] }

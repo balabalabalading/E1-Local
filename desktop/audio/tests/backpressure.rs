@@ -84,6 +84,11 @@ fn graceful_finish_waits_for_tail_capacity_then_backend_playback() {
     input
         .push_pcm_wait(&[0, 0, 0xe0, 0x2e], Duration::ZERO)
         .unwrap(); // 0,12000
+    assert!(matches!(
+        input.finish_wait(Duration::ZERO),
+        Err(AudioError::BackpressureTimeout)
+    ));
+    let (tail_ready, resume) = std::sync::mpsc::channel();
     let observed = monitor.clone();
     let consumer = std::thread::spawn(move || {
         let deadline = Instant::now() + Duration::from_secs(2);
@@ -99,12 +104,17 @@ fn graceful_finish_waits_for_tail_capacity_then_backend_playback() {
                 },
             );
             played.push(frame[0]);
-            std::thread::sleep(Duration::from_millis(1));
+            if played.len() == 2 {
+                // Two free slots permit the producer to finish. Advance the
+                // synthetic audio clock only once it has published the tail.
+                resume.recv_timeout(Duration::from_secs(1)).unwrap();
+            }
         }
         assert!(observed.is_playback_complete());
         played
     });
     input.finish_wait(Duration::from_millis(500)).unwrap();
+    tail_ready.send(()).unwrap();
     monitor
         .wait_for_playback(Duration::from_millis(500))
         .unwrap();
