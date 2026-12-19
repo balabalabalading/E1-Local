@@ -6,9 +6,7 @@ version = "0.1.0"
 edition = "2024"
 rust-version = "1.85"
 publish = false
-
-[features]
-local-voice-logs = []
+build = "../voice-profile.rs"
 
 [dependencies]
 e1-desktop-core = { path = "../core" }

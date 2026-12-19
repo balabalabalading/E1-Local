@@ -81,6 +81,9 @@ enum InputOwner: String, Decodable, Sendable { case manual, keys, consumer }
 struct MicDemand: Encodable, Sendable {
     let action = "micDemand"
     let active: Bool
+#if DEBUG
+    let voiceDemandToken: UInt64?
+#endif
 }
 struct Microphone: Decodable, Sendable {
     let owner: InputOwner?

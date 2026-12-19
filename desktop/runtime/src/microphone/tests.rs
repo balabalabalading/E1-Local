@@ -451,13 +451,13 @@ fn consumer_reopening_during_stop_gets_one_new_capture_without_a_second_edge() {
     manager.select_output("virtual").unwrap();
     manager.consumer_demand(true).unwrap();
     wait_phase(&manager, "running");
-    #[cfg(feature = "local-voice-logs")]
+    #[cfg(voice_logs)]
     let first_trace = manager.inner.lock().unwrap().trace.unwrap();
     manager.consumer_demand(false).unwrap();
     assert_eq!(manager.snapshot().phase, "stopping");
     manager.consumer_demand(true).unwrap();
     manager.consumer_demand(true).unwrap();
-    #[cfg(feature = "local-voice-logs")]
+    #[cfg(voice_logs)]
     let queued_trace = manager.inner.lock().unwrap().queued_trace.unwrap();
     assert_eq!(manager.snapshot().phase, "stopping");
     assert_eq!(platform.created.load(Ordering::Acquire), 1);
@@ -468,7 +468,7 @@ fn consumer_reopening_during_stop_gets_one_new_capture_without_a_second_edge() {
     manager.consumer_demand(false).unwrap();
     wait_phase(&manager, "stopped");
     assert!(!manager.gate.busy());
-    #[cfg(feature = "local-voice-logs")]
+    #[cfg(voice_logs)]
     {
         let first = crate::voice_log::events(first_trace);
         let queued = crate::voice_log::events(queued_trace);
@@ -521,17 +521,17 @@ fn a_failed_remote_stop_retires_the_pending_request() {
     manager.select_output("virtual").unwrap();
     manager.consumer_demand(true).unwrap();
     wait_phase(&manager, "running");
-    #[cfg(feature = "local-voice-logs")]
+    #[cfg(voice_logs)]
     let first_trace = manager.inner.lock().unwrap().trace.unwrap();
     manager.consumer_demand(false).unwrap();
     manager.consumer_demand(true).unwrap();
-    #[cfg(feature = "local-voice-logs")]
+    #[cfg(voice_logs)]
     let queued_trace = manager.inner.lock().unwrap().queued_trace.unwrap();
     wait_phase(&manager, "failed");
     assert_eq!(manager.snapshot().remote_stop, "failed");
     assert_eq!(platform.created.load(Ordering::Acquire), 1);
     assert!(!manager.gate.busy());
-    #[cfg(feature = "local-voice-logs")]
+    #[cfg(voice_logs)]
     {
         let first = crate::voice_log::events(first_trace);
         assert!(first.contains(&("mic_remote_stop", "failed")));
@@ -576,4 +576,41 @@ fn actual_microphone_transport_follows_the_capture_lifecycle() {
     manager.stop();
     wait_phase(&manager, "stopped");
     assert_eq!(manager.actual_transport(), None);
+}
+
+#[cfg(voice_logs)]
+#[test]
+fn observed_demand_keeps_its_trace_when_queued_behind_a_stop() {
+    let (manager, _, _) = setup(Duration::from_millis(190), false);
+    manager.select_output("virtual").unwrap();
+    let first = Trace::new();
+    first.emit("input_demand_edge", "opened");
+    manager
+        .consumer_demand_with_origin(true, Some(first))
+        .unwrap();
+    wait_phase(&manager, "running");
+    manager.consumer_demand(false).unwrap();
+
+    let second = Trace::new();
+    second.emit("input_demand_edge", "opened");
+    manager
+        .consumer_demand_with_origin(true, Some(second))
+        .unwrap();
+    wait_phase(&manager, "running");
+    manager.consumer_demand(false).unwrap();
+    wait_phase(&manager, "stopped");
+
+    let first = crate::voice_log::events(first);
+    let second = crate::voice_log::events(second);
+    for events in [&first, &second] {
+        assert_eq!(events[0], ("input_demand_edge", "opened"));
+        assert_eq!(events[1], ("mic_request", "consumer"));
+        assert!(events.contains(&("mic_start", "accepted")));
+        assert_eq!(
+            events.iter().filter(|(kind, _)| *kind == "mic_end").count(),
+            1
+        );
+    }
+    assert!(!first.contains(&("mic_queued", "consumer")));
+    assert!(second.contains(&("mic_queued", "consumer")));
 }

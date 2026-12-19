@@ -1,4 +1,4 @@
-//! Compiled only into the personal diagnostic build. No strings from the
+//! Compiled only into Debug builds. No strings from the
 //! device, OS, preferences or error messages cross this boundary.
 use std::{
     fs,
@@ -13,6 +13,9 @@ use std::{
 pub(crate) struct Trace {
     id: u64,
     start: Instant,
+    trigger: Option<Instant>,
+    attempt: Option<&'static str>,
+    stop: Option<Instant>,
 }
 
 impl Trace {
@@ -20,6 +23,75 @@ impl Trace {
         Self {
             id: getrandom::u64().unwrap_or_default(),
             start: Instant::now(),
+            trigger: None,
+            attempt: None,
+            stop: None,
+        }
+    }
+
+    pub(crate) fn request(mut self, source: &'static str) -> Self {
+        self.trigger = Some(self.start);
+        self.request_only(source)
+    }
+
+    pub(crate) fn request_only(mut self, source: &'static str) -> Self {
+        use std::sync::atomic::{AtomicBool, Ordering};
+        static MANUAL: AtomicBool = AtomicBool::new(false);
+        static KEYS: AtomicBool = AtomicBool::new(false);
+        static CONSUMER: AtomicBool = AtomicBool::new(false);
+        let seen = match source {
+            "manual" => &MANUAL,
+            "keys" => &KEYS,
+            "consumer" => &CONSUMER,
+            _ => return self,
+        };
+        self.attempt = Some(if seen.swap(true, Ordering::Relaxed) {
+            "subsequent"
+        } else {
+            "first"
+        });
+        self.start = Instant::now();
+        self.emit("mic_request", source);
+        self
+    }
+
+    pub(crate) fn stopping(mut self, mode: &'static str) -> Self {
+        self.stop = Some(Instant::now());
+        self.emit("mic_stop", mode);
+        self
+    }
+
+    pub(crate) fn unstarted_summary(self) {
+        self.measured(
+            "mic_summary",
+            "unstarted",
+            Metrics {
+                stop_ms: self.stop.map(|t| t.elapsed().as_millis() as u64),
+                ..Default::default()
+            },
+        );
+    }
+
+    pub(crate) fn health(self, h: e1_microphone::CaptureHealth) {
+        self.measured("mic_health", "window", h.into());
+    }
+
+    pub(crate) fn summary(self, s: e1_microphone::CaptureSummary) {
+        self.measured(
+            "mic_summary",
+            "total",
+            Metrics {
+                capture_ms: s.capture_ms,
+                stop_ms: s.stop_ms,
+                ..s.totals.into()
+            },
+        );
+    }
+
+    fn measured(self, event: &'static str, detail: &'static str, metrics: Metrics) {
+        if let Some(mut row) = Record::new(self, event, detail) {
+            row.metrics = Some(metrics);
+            Self::send(row);
         }
     }
 
@@ -27,11 +99,47 @@ impl Trace {
         let Some(row) = Record::new(self, event, detail) else {
             return;
         };
+        Self::send(row);
+    }
+
+    fn send(row: Record) {
         #[cfg(test)]
         TEST_ROWS.lock().unwrap().push(row);
         #[cfg(not(test))]
         if let Some(tx) = WRITER.get_or_init(writer) {
             let _ = tx.try_send(Message::Row(row));
+        }
+    }
+}
+
+#[derive(Default, serde::Serialize)]
+struct Metrics {
+    window_ms: u64,
+    input_frames: u64,
+    dropped_frames: u64,
+    stream_errors: u64,
+    input_interruptions: u64,
+    output_stream_errors: u64,
+    max_frame_gap_ms: u64,
+    stalls: u64,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    capture_ms: Option<u64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    stop_ms: Option<u64>,
+}
+
+impl From<e1_microphone::CaptureHealth> for Metrics {
+    fn from(h: e1_microphone::CaptureHealth) -> Self {
+        Self {
+            window_ms: h.window_ms,
+            input_frames: h.input_frames,
+            dropped_frames: h.dropped_frames,
+            stream_errors: h.stream_errors(),
+            input_interruptions: h.input_interruptions,
+            output_stream_errors: h.output_stream_errors,
+            max_frame_gap_ms: h.max_frame_gap_ms,
+            stalls: h.stalls,
+            ..Self::default()
         }
     }
 }
@@ -42,6 +150,12 @@ struct Record {
     trace_id: String,
     at_ms: u128,
     elapsed_ms: u128,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    trigger_ms: Option<u128>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    attempt: Option<&'static str>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    metrics: Option<Metrics>,
     event: &'static str,
     detail: &'static str,
 }
@@ -67,6 +181,11 @@ impl Record {
             trace_id: format!("{:016x}", trace.id),
             at_ms: base + now.duration_since(*origin).as_millis(),
             elapsed_ms: now.duration_since(trace.start).as_millis(),
+            trigger_ms: trace
+                .trigger
+                .map(|start| now.duration_since(start).as_millis()),
+            attempt: trace.attempt,
+            metrics: None,
             event,
             detail,
         })
@@ -223,6 +342,9 @@ fn allowed(event: &str, detail: &str) -> bool {
         ),
         "input_occupancy" | "input_demand_edge" => matches!(detail, "opened" | "closed"),
         "input_demand_skipped" => matches!(detail, "stale" | "inactive"),
+        "input_trigger" => detail == "keys",
+        "mic_health" => detail == "window",
+        "mic_summary" => matches!(detail, "total" | "unstarted"),
         "mic_request" => matches!(detail, "manual" | "keys" | "consumer"),
         "mic_queued" => detail == "consumer",
         "mic_start" | "mic_first_frame" => detail == "accepted",
@@ -255,6 +377,90 @@ fn allowed(event: &str, detail: &str) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn trigger_and_request_have_separate_clocks() {
+        let mut t = Trace::new();
+        t.start -= Duration::from_millis(500);
+        t.emit("input_trigger", "keys");
+        let t = t.request("keys");
+        let row = Record::new(t, "mic_first_frame", "accepted").unwrap();
+        let value: serde_json::Value = serde_json::from_slice(&row.line()).unwrap();
+        assert_eq!(
+            events(t),
+            [("input_trigger", "keys"), ("mic_request", "keys")]
+        );
+        assert!(
+            value["trigger_ms"].as_u64().unwrap() >= 500 + value["elapsed_ms"].as_u64().unwrap()
+        );
+        assert!(matches!(
+            value["attempt"].as_str(),
+            Some("first" | "subsequent")
+        ));
+        let next = Trace::new().request("keys");
+        let row = Record::new(next, "mic_request", "keys").unwrap();
+        assert_eq!(serde_json::to_value(row).unwrap()["attempt"], "subsequent");
+    }
+
+    #[test]
+    fn health_and_summary_only_include_measured_fields() {
+        let t = Trace::new().request_only("consumer");
+        let sample = e1_microphone::CaptureHealth {
+            window_ms: 10000,
+            input_frames: 123,
+            dropped_frames: 4,
+            output_stream_errors: 2,
+            input_interruptions: 0,
+            stalls: 1,
+            max_frame_gap_ms: 2100,
+        };
+        t.health(sample);
+        t.summary(e1_microphone::CaptureSummary {
+            totals: e1_microphone::CaptureHealth {
+                input_interruptions: 1,
+                ..sample
+            },
+            capture_ms: Some(9000),
+            stop_ms: Some(76),
+        });
+        let rows: Vec<_> = TEST_ROWS
+            .lock()
+            .unwrap()
+            .iter()
+            .filter(|row| row.trace_id == format!("{:016x}", t.id))
+            .map(|row| serde_json::from_slice::<serde_json::Value>(&row.line()).unwrap())
+            .collect();
+        assert_eq!(rows.len(), 3);
+        assert!(rows.iter().all(|r| r.get("trigger_ms").is_none()));
+        assert_eq!(rows[1]["event"], "mic_health");
+        assert_eq!(
+            rows[1]["metrics"],
+            serde_json::json!({
+                "window_ms":10000, "input_frames":123, "dropped_frames":4,
+                "stream_errors":2, "input_interruptions":0, "output_stream_errors":2, "stalls":1, "max_frame_gap_ms":2100
+            })
+        );
+        assert_eq!(rows[2]["event"], "mic_summary");
+        assert_eq!(rows[2]["metrics"]["input_interruptions"], 1);
+        assert_eq!(rows[2]["metrics"]["output_stream_errors"], 2);
+        assert_eq!(rows[2]["metrics"]["stream_errors"], 3);
+        assert_eq!(rows[2]["metrics"]["capture_ms"], 9000);
+        assert_eq!(rows[2]["metrics"]["stop_ms"], 76);
+    }
+
+    #[test]
+    fn cancelled_preparation_has_no_invented_capture_time() {
+        let t = Trace::new().request("consumer").stopping("drain");
+        t.unstarted_summary();
+        let rows = TEST_ROWS.lock().unwrap();
+        let row = rows
+            .iter()
+            .find(|r| r.trace_id == format!("{:016x}", t.id) && r.event == "mic_summary")
+            .unwrap();
+        let value = serde_json::to_value(row).unwrap();
+        assert!(value["metrics"]["capture_ms"].is_null());
+        assert!(value["metrics"]["stop_ms"].is_number());
+    }
+
     #[test]
     fn anonymous_structured_events_filter_sensitive_details() {
         let t = Trace::new();

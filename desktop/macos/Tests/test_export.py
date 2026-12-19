@@ -11,7 +11,7 @@ class Export(unittest.TestCase):
 
     def test_public_scope(self):
         selected = self.ops['selected']
-        for name in ('LICENSE', 'desktop/macos/Info.plist', 'desktop/runtime/src/lib.rs',
+        for name in ('LICENSE', 'desktop/macos/Info.plist', 'desktop/runtime/src/lib.rs', 'desktop/voice-profile.rs',
                      'device/service/vendor/e1-wifi-agent-tls-linux-aarch64',
                      'desktop/app/tools/generate-third-party.py', 'shared/tls/Cargo.lock'):
             self.assertTrue(selected(name), name)

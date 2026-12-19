@@ -14,7 +14,7 @@ E1 Local 自有的 Swift、Rust 和设备服务代码采用 [MIT 许可证](../L
 
 ## 重新核验
 
-`desktop/macos/build.sh` 会先取回两套锁定归档，再离线生成声明。若要重做审查，可在完成构建后使用空的新路径。
+`desktop/macos/build.sh --release` 会先取回两套锁定归档，再离线生成声明。若要重做审查，可在完成构建后使用空的新路径。
 
 ```sh
 review=$(mktemp -d)

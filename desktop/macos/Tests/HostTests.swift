@@ -90,24 +90,51 @@ import AVFoundation
         return try JSONDecoder().decode(Snapshot.self, from: JSONSerialization.data(withJSONObject: dict))
     }
 
-    static func main() async throws {
-        checkStatusIcons()
-        testVoiceShortcuts()
-        try await checkRecordingDeletion()
-        try checkLibraryTrashSelection()
-        precondition(AccessCheck(arguments: []) == nil)
-        precondition(AccessCheck(arguments: ["-psn_0_1"]) == nil)
-        precondition(AccessCheck(arguments: ["--check-permissions"]) == .check)
-        precondition(AccessCheck(arguments: ["--request-permissions"]) == .request)
-        precondition(AccessCheck(arguments: ["--request-permissions", "--extra"]) == nil)
-        // Persist choices, never a live session or an input from another device.
-        let legacy = Data(#"{"setupID":"sample","keys":true,"output":"coreaudio:BlackHole2ch_UID"}"#.utf8)
-        let upgraded = try JSONDecoder().decode(ResidentInput.self, from: legacy)
-        precondition(upgraded.keys && upgraded.output == nil)
-        let options = ResidentInput(setupID: "sample", keys: true, output: "coreaudio:BlackHole2ch_UID")
-        let restored = try JSONDecoder().decode(ResidentInput.self,from:JSONEncoder().encode(options))
-        precondition(restored.forPair("sample") == options)
-        precondition(!restored.forPair("other").keys && restored.forPair("other").output == nil)
+    // Observe delivery rather than sampling main-actor state after a sleep.
+    private static func checkInputRequestEvents() async {
+        let requests = InputRequests()
+        let (stream, events) = AsyncStream<Bool>.makeStream()
+        var changes: [Bool] = []
+        func send(_ active: Bool, occupied: Bool = false) {
+            requests.receive(active, occupied: occupied) { edge in
+                changes.append(edge)
+                events.yield(edge)
+            }
+        }
+        send(false)
+        send(true)
+        precondition(changes == [true])
+        requests.receive(false, occupied: false) { _ in
+            preconditionFailure("Reopening must cancel a pending close")
+        }
+        send(true)
+        send(false)
+        precondition(changes == [true])
+        // Bound a missing callback without imposing a debounce latency target.
+        let watchdog = Task {
+            try await Task.sleep(for: .seconds(5))
+            events.finish()
+        }
+        defer {
+            watchdog.cancel()
+            events.finish()
+        }
+        for await edge in stream {
+            if !edge { break }
+        }
+        precondition(changes == [true, false])
+        send(true, occupied: true)
+        send(false)
+        precondition(!requests.reset())
+        send(false)
+        send(true)
+        send(false)
+        precondition(requests.reset())
+        send(true)
+        precondition(changes == [true, false, true])
+    }
+
+    private static func checkLocalInputTiming() async throws {
         // An input client can close and immediately reopen the input during startup.
         // The close is cancelable, the first open has no debounce at all.
         let interruptions = InputRequests()
@@ -137,6 +164,32 @@ import AVFoundation
         precondition(changes == [true, false, true])
         send(true) // The first observation after wake is only a baseline.
         precondition(changes == [true, false, true])
+        print("Local input timing passed")
+    }
+
+    static func main() async throws {
+        checkStatusIcons()
+        testVoiceShortcuts()
+        try await checkRecordingDeletion()
+        try checkLibraryTrashSelection()
+        precondition(AccessCheck(arguments: []) == nil)
+        precondition(AccessCheck(arguments: ["-psn_0_1"]) == nil)
+        precondition(AccessCheck(arguments: ["--check-permissions"]) == .check)
+        precondition(AccessCheck(arguments: ["--request-permissions"]) == .request)
+        precondition(AccessCheck(arguments: ["--request-permissions", "--extra"]) == nil)
+        // Persist choices, never a live session or an input from another device.
+        let legacy = Data(#"{"setupID":"sample","keys":true,"output":"coreaudio:BlackHole2ch_UID"}"#.utf8)
+        let upgraded = try JSONDecoder().decode(ResidentInput.self, from: legacy)
+        precondition(upgraded.keys && upgraded.output == nil)
+        let options = ResidentInput(setupID: "sample", keys: true, output: "coreaudio:BlackHole2ch_UID")
+        let restored = try JSONDecoder().decode(ResidentInput.self,from:JSONEncoder().encode(options))
+        precondition(restored.forPair("sample") == options)
+        precondition(!restored.forPair("other").keys && restored.forPair("other").output == nil)
+        await checkInputRequestEvents()
+        print("Input request events passed")
+#if !E1_CI
+        try await checkLocalInputTiming()
+#endif
         var demand = InputEdges()
         precondition(demand.observe(true, occupied: false) == nil) // already open on launch
         precondition(demand.observe(false, occupied: false) == nil)

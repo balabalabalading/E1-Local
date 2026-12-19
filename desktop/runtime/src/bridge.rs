@@ -17,13 +17,12 @@ static INPUT_OBSERVER: OnceLock<extern "C" fn()> = OnceLock::new();
 pub extern "C" fn e1_observe_input(observer: extern "C" fn()) {
     let _ = INPUT_OBSERVER.set(observer);
 }
-#[cfg(feature = "local-voice-logs")]
+#[cfg(voice_logs)]
 #[no_mangle]
 pub extern "C" fn e1_voice_input_log(event: u8) {
     let (event, detail) = match event {
         0 => ("input_occupancy", "opened"),
         1 => ("input_occupancy", "closed"),
-        2 => ("input_demand_edge", "opened"),
         3 => ("input_demand_edge", "closed"),
         4 => ("input_demand_skipped", "stale"),
         5 => ("input_demand_skipped", "inactive"),
@@ -32,7 +31,41 @@ pub extern "C" fn e1_voice_input_log(event: u8) {
     crate::voice_log::Trace::new().emit(event, detail);
 }
 
-#[cfg(feature = "local-voice-logs")]
+#[cfg(voice_logs)]
+static VOICE_DEMANDS: std::sync::Mutex<Vec<(u64, crate::voice_log::Trace)>> =
+    std::sync::Mutex::new(Vec::new());
+
+#[cfg(voice_logs)]
+#[no_mangle]
+pub extern "C" fn e1_voice_demand_open() -> u64 {
+    use std::sync::atomic::{AtomicU64, Ordering};
+    static NEXT_TOKEN: AtomicU64 = AtomicU64::new(1);
+    let trace = crate::voice_log::Trace::new();
+    trace.emit("input_demand_edge", "opened");
+    let mut pending = VOICE_DEMANDS.lock().unwrap_or_else(|err| err.into_inner());
+    // Bound diagnostics memory even if the host never finishes a demand.
+    if pending.len() >= 16 {
+        return 0;
+    }
+    let token = NEXT_TOKEN.fetch_add(1, Ordering::Relaxed);
+    pending.push((token, trace));
+    token
+}
+
+#[cfg(voice_logs)]
+fn take_voice_demand(token: u64) -> Option<crate::voice_log::Trace> {
+    let mut pending = VOICE_DEMANDS.lock().unwrap_or_else(|err| err.into_inner());
+    let index = pending.iter().position(|&(id, _)| id == token)?;
+    Some(pending.swap_remove(index).1)
+}
+
+#[cfg(voice_logs)]
+#[no_mangle]
+pub extern "C" fn e1_voice_demand_discard(token: u64) {
+    let _ = take_voice_demand(token);
+}
+
+#[cfg(voice_logs)]
 #[no_mangle]
 pub extern "C" fn e1_voice_log_flush() {
     crate::voice_log::flush();
@@ -80,6 +113,9 @@ enum Request {
     MicStop,
     MicDemand {
         active: bool,
+        #[cfg(voice_logs)]
+        #[serde(rename = "voiceDemandToken")]
+        voice_demand_token: Option<u64>,
     },
     TrashRecording {
         setup: String,
@@ -185,7 +221,7 @@ impl Runtime {
             }
             MicStart => {
                 if self.keys.snapshot().active {
-                    #[cfg(feature = "local-voice-logs")]
+                    #[cfg(voice_logs)]
                     self.microphone.log_manual_start_rejected();
                     return Err("请用 E1 按键启动，或先关闭按键控制。".into());
                 }
@@ -194,7 +230,21 @@ impl Runtime {
             MicStop => {
                 self.microphone.request_drain();
             }
-            MicDemand { active } => self.microphone.consumer_demand(active)?,
+            MicDemand {
+                active,
+                #[cfg(voice_logs)]
+                voice_demand_token,
+            } => {
+                #[cfg(voice_logs)]
+                self.microphone.consumer_demand_with_origin(
+                    active,
+                    voice_demand_token
+                        .filter(|_| active)
+                        .and_then(take_voice_demand),
+                )?;
+                #[cfg(not(voice_logs))]
+                self.microphone.consumer_demand(active)?;
+            }
             TrashRecording {
                 setup,
                 expected,
@@ -298,4 +348,37 @@ pub unsafe extern "C" fn e1_free(reply: *mut c_char) {
     if !reply.is_null() {
         drop(unsafe { CString::from_raw(reply) });
     }
+}
+
+#[cfg(all(test, voice_logs))]
+#[test]
+fn voice_demand_token_is_consumed_or_discarded_once() {
+    let first = e1_voice_demand_open();
+    let next = e1_voice_demand_open();
+    e1_voice_demand_discard(first);
+    assert!(take_voice_demand(first).is_none());
+    let trace = take_voice_demand(next).unwrap();
+    assert_eq!(
+        crate::voice_log::events(trace),
+        [("input_demand_edge", "opened")]
+    );
+    assert!(take_voice_demand(next).is_none());
+}
+
+#[cfg(test)]
+#[test]
+fn voice_demand_wire_token_is_only_accepted_in_debug() {
+    let request = r#"{"action":"micDemand","active":true,"voiceDemandToken":42}"#;
+    let decoded = serde_json::from_str::<Request>(request);
+    #[cfg(voice_logs)]
+    assert!(matches!(
+        decoded,
+        Ok(Request::MicDemand {
+            active: true,
+            voice_demand_token: Some(42),
+        })
+    ));
+    #[cfg(not(voice_logs))]
+    assert!(decoded.is_err());
+    assert!(serde_json::from_str::<Request>(r#"{"action":"micDemand","active":true}"#).is_ok());
 }

@@ -31,5 +31,5 @@ fn input_changed() {
     bridge::notify_input();
 }
 
-#[cfg(feature = "local-voice-logs")]
+#[cfg(voice_logs)]
 mod voice_log;

@@ -15,13 +15,17 @@
 ```sh
 desktop/macos/test-runtime.sh
 desktop/macos/test.sh --render
-desktop/macos/build.sh
+desktop/macos/build.sh --release
 E1_TEST_APP="$PWD/desktop/macos/target/release/E1 Local.app" python3.11 desktop/macos/Tests/test_release.py
 ```
+
+日常开发使用 `desktop/macos/build.sh`，默认生成含[本机语音日志](docs/native-macos.md#debug-语音日志)的 Debug 应用。发行验证必须显式选择 `--release`。
 
 ### CI 和本地验收范围
 
 PR 在一台 Mac 上先编译并渲染合成界面，再检查离线协议、状态转换、文件完整性和本机回环通信，最后验证普通构建、临时签名、发行内容和源码导出。CI 使用 `desktop/macos/test-runtime.sh --ci`，覆盖断点续传、取消、身份错误和零时限等功能。
+
+输入法短暂关闭后重新打开时，CI 通过 `desktop/macos/test.sh --ci --render` 检查立即打开、取消待关闭事件、实际关闭回调和重置。提交前本地必跑 `desktop/macos/test.sh --render`，额外用原有的 40、220、280 和 230 毫秒等待检查真实时序。主线程调度延迟会影响这些固定时间点的断言。
 
 提交前在本地必跑不带参数的 `desktop/macos/test-runtime.sh`。它在 CI 范围之外还运行 `local_timing` 组，验证传输模块和任务管理模块各自的五次探测恢复，以及离线重连截止和迟到响应。这四项比较真实休眠与毫秒级时限，云端机器的调度延迟会影响结果。单独复查时，在 `desktop/transfer` 和 `desktop/runtime` 分别执行 `cargo test --locked local_timing::`。
 
