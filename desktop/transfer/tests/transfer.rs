@@ -688,7 +688,10 @@ fn offline_recovery_deadline_preserves_partial_and_does_not_spin() {
             directory: dir.path(),
         },
         TransferOptions {
-            reconnect_timeout: Duration::from_millis(110),
+            // Keep the same 4.4 intervals, with room for runner scheduling
+            // before the first probe. Still enforce the two-second upper bound.
+            retry_delay: Duration::from_millis(200),
+            reconnect_timeout: Duration::from_millis(880),
             ..options()
         },
         &AtomicBool::new(false),
