@@ -316,13 +316,13 @@ final class Companion {
         start(ChooseOutput(id: id), name: "micSelect", then: nil)
     }
 
-    // A button only emits its assigned shortcut. Audio always follows WeType's
+    // A button only emits its assigned shortcut. Audio follows a client's
     // request for the selected virtual channel, with separate user consent.
     var keysEnabled: Bool { resident.keys }
     var followEnabled: Bool { resident.output != nil }
     var keysWaiting: Bool { keysEnabled && !suspended && state?.keys.listening != true }
     var keysDetail: String {
-        if !keysEnabled { return "用录音与暂停键、MARK 键和 STOP 键发快捷键" }
+        if !keysEnabled { return "将 E1 实体按键映射为键盘快捷键" }
         if suspended { return "已暂停" }
         if state?.keys.settings.needsAccess == true && state?.keys.accessibilityGranted == false {
             return "需要辅助功能权限"
@@ -354,11 +354,11 @@ final class Companion {
     }
 
     var followDetail: String {
-        if !followEnabled { return keysEnabled ? "按键只发快捷键，E1 未传音" : "微信输入法使用时才传音" }
-        if live && state?.microphone.owner == .consumer { return "微信输入法正在使用 E1" }
+        if !followEnabled { return keysEnabled ? "仅使用实体按键，未使用 E1 麦克风" : "未使用 E1 麦克风" }
+        if live && state?.microphone.owner == .consumer { return "E1 正在收音" }
         if suspended { return "已暂停" }
         if !watchAvailable { return "请检查虚拟输入通道" }
-        return "待命 · 仅在微信输入法使用时传音"
+        return "待命 · 等待软件使用麦克风"
     }
     private func saveResident() {
         if let data = try? JSONEncoder().encode(resident) {

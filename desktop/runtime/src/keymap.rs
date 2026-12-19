@@ -273,7 +273,7 @@ impl KeyManager {
         if self.mode != KeyMode::VoiceShortcuts {
             return Err("当前版本使用旧版按键配置。".into());
         }
-        let path = voice_shortcuts::path().ok_or("无法保存语音快捷键。")?;
+        let path = voice_shortcuts::path().ok_or("无法保存按键映射。")?;
         let mut inner = self.inner.lock().unwrap();
         let shortcuts = VoiceShortcuts { toggle, hold, stop };
         shortcuts.save(&path)?;

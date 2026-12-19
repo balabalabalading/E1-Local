@@ -55,9 +55,9 @@ enum HostLayout {
 }
 
 enum VoiceInputCopy {
-    static let shortcut = "微信语音输入快捷键"
-    static let shortcutDetail = "在电脑上用微信语音快捷键时，自动通过 E1 收音"
-    static let keys = "E1 实体按键"
+    static let shortcut = "语音输入快捷键"
+    static let guideMicrophone = "使用 E1 麦克风"
+    static let shortcutDetail = "在语音输入软件中选择同一虚拟声卡，即可使用 E1 收音"
     static let guideKeys = "使用 E1 实体按键"
 }
 

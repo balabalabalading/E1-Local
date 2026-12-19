@@ -76,7 +76,7 @@ private enum Meter {
     }
     private static func wait(_ ms: Int) async throws {
         try await Task.sleep(for: .milliseconds(ms))
-        try require(!interrupted && !pulse.occupied, "Interrupted, unavailable device, or a real WeType session")
+        try require(!interrupted && !pulse.occupied, "Interrupted, unavailable device, or another application using the selected audio input.")
     }
     private static var now: Double { ProcessInfo.processInfo.systemUptime }
     private struct Cost {

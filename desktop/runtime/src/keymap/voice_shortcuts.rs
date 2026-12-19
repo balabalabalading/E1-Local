@@ -95,8 +95,8 @@ impl VoiceShortcuts {
 
     pub(super) fn save(&self, path: &Path) -> Result<(), String> {
         self.validate()?;
-        let bytes = serde_json::to_vec(self).map_err(|_| "无法编码语音快捷键。")?;
-        let error = "无法保存语音快捷键。";
+        let bytes = serde_json::to_vec(self).map_err(|_| "无法处理按键映射配置。")?;
+        let error = "无法保存按键映射。";
         let parent = path.parent().ok_or(error)?;
         prepare_private_directory(parent).map_err(|_| error)?;
         match std::fs::symlink_metadata(path) {

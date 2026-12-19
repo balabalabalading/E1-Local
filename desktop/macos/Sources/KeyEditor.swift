@@ -40,7 +40,7 @@ struct KeySettingsView: View {
                 }
             }
             if !model.followEnabled {
-                HelpText("要用 E1 收音，请在「语音输入」中开启「\(VoiceInputCopy.shortcut)」。")
+                HelpText("如需使用 E1 收音，请在「语音输入」中开启「\(VoiceInputCopy.shortcut)」。")
                 Button("打开语音输入设置…") { model.pane = .voice }.buttonStyle(.link)
             }
         }

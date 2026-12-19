@@ -82,10 +82,10 @@ struct MenuPanel: View {
     private var inputs: some View {
         PanelCard {
             VStack(alignment: .leading, spacing: 3) {
-                Text("微信语音输入").font(Theme.heading)
+                Text("语音输入").font(Theme.heading)
                 Text("开启后待命，说话时才传音").font(Theme.caption).foregroundStyle(.secondary)
             }
-            inputRow(title: VoiceInputCopy.keys, detail: model.keysDetail,
+            inputRow(title: VoiceInputCopy.guideKeys, detail: model.keysDetail,
                      enabled: model.keysEnabled, page: .keys, change: model.setKeys)
             Text("开启后接管除锁屏键外的 E1 按键。").font(Theme.caption).foregroundStyle(.secondary)
             if model.state?.keys.accessibilityGranted == false {
