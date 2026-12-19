@@ -23,7 +23,44 @@ E1_TEST_APP="$PWD/desktop/macos/target/release/E1 Local.app" python3.11 desktop/
 
 ### 个人语音诊断构建
 
-在本机开发或验证语音交互时，运行 `desktop/macos/build-local-voice.sh`。产物为 `desktop/macos/target/local-voice/E1 Local (Voice Logs).app`，使用临时签名。事件以 JSONL 保存在本机 `~/Library/Logs/E1LocalVoice/`，每次写入时按小时分段清理，最多保留 7 天，合计上限 10 MB。日志不会上传。请在退出普通版本后运行个人构建，避免两个进程同时处理输入。
+#### 启动和更新已安装的个人版
+
+维护者的 Mac 上，个人版安装在 `~/Applications/E1 Local (Voice Logs).app`，使用固定的 Apple Development 签名和独立标识 `dev.e1local.companion.voice`。正式版为 `/Applications/E1 Local.app`，标识为 `dev.e1local.companion`。两版不要同时运行，以免重复处理输入。
+
+只需启动时，退出正式版后执行 `open "$HOME/Applications/E1 Local (Voice Logs).app"`。已在运行时无需重启。
+
+只收集采音日志时，确认「设置 → 语音输入 → 微信语音输入快捷键」已开启，微信输入法与 E1 使用同一虚拟声卡通道。直接用键盘快捷键开始并结束一次微信语音输入即可，无需给 E1 授予辅助功能权限。启动应用本身不保证生成日志。可按同一 `trace_id` 核对 `mic_request`、`mic_first_frame` 和 `mic_end`。
+
+需要更新时，先确认正式版已退出、个人版没有正在进行的收音或同步，再执行以下命令。
+
+```sh
+# 签名失败时，异常信息可能包含证书指纹。过滤输出并保留失败退出码。
+(
+    set -o pipefail
+    command -v e1-local-voice-update >/dev/null || exit 127
+    e1-local-voice-update 2>&1 | sed -E '/^Building [[:xdigit:]]{40}$/!s/[[:xdigit:]]{40}/[redacted]/g'
+)
+```
+
+这是维护者本机的命令，仓库不附带。它获取最新 `origin/develop` 并在临时目录构建，不包含当前工作分支或未提交的改动。它用固定证书重新签名，核对已有独立版的签名要求，备份并替换个人版后启动。若命令缺失、证书不可用或签名校验失败，保留现有安装并报告原因。不要改用临时签名覆盖，也不要提交证书指纹或本机脚本。
+
+更新后核对安装包的签名和应用标识。
+
+```sh
+app="$HOME/Applications/E1 Local (Voice Logs).app"
+codesign --verify --strict "$app"
+codesign -dv --verbose=2 "$app" 2>&1 | grep -E '^Identifier=|^Authority=Apple Development' | cut -d: -f1
+```
+
+若需用 E1 实体按键发送快捷键且个人版尚未获授权，先点「设置 → 实体按键 → 定位应用」，由用户在「系统设置 → 隐私与安全性 → 辅助功能」中添加并启用定位到的个人版，再打开「使用 E1 实体按键」。正式版的授权不适用于个人版，保留原有条目。按[开发者真机验证](#开发者真机验证)中的启动服务命令检查时，将 `-a` 后的应用路径换成上述 `"$app"`。签名验证通过不能证明系统授权仍有效，更新后应单独核对 `accessibility` 和实体按键响应。
+
+#### 验证当前工作区
+
+运行 `desktop/macos/build-local-voice.sh` 可构建当前源码。产物 `desktop/macos/target/local-voice/E1 Local (Voice Logs).app` 使用临时签名，默认沿用正式版应用标识。该脚本只构建，不更新已安装的固定签名版。
+
+#### 日志位置和判读
+
+事件以 JSONL 保存在本机 `~/Library/Logs/E1LocalVoice/`，每次写入时按小时分段清理，最多保留 7 天，合计上限 10 MB。日志不会上传。请在退出普通版本后运行个人构建，避免两个进程同时处理输入。
 
 按随机 `trace_id` 串联一次请求。直接采音从软件接受按键启动意图算起，输入法从观察到有效占用请求算起。查看 `mic_first_frame` 的 `trigger_ms` 可得到该起点到输出端接受首帧的时间，`elapsed_ms` 则从采音请求算起。无可靠上游时省略 `trigger_ms`。快捷键转发单独编号，不能仅凭 `at_ms` 相邻推断因果。按手动、按键、输入法分别标记进程内首次请求（`attempt=first`）和后续请求，预热命中另看 `mic_prepare`。
 
