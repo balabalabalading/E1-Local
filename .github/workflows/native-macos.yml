@@ -44,7 +44,7 @@ jobs:
           echo "CARGO_TARGET_DIR=$RUNNER_TEMP/e1-target" >> "$GITHUB_ENV"
           echo "E1_PYTHON=$(command -v python3)" >> "$GITHUB_ENV"
       - name: Native models and offscreen SwiftUI fixtures
-        run: desktop/macos/test.sh --render
+        run: desktop/macos/test.sh --ci --render
       - name: Runtime, device protocol and local lifecycle tests
         run: desktop/macos/test-runtime.sh --ci
       - name: Ad hoc build and package contents

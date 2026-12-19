@@ -6,9 +6,17 @@ pub struct CaptureHealth {
     pub window_ms: u64,
     pub input_frames: u64,
     pub dropped_frames: u64,
-    pub stream_errors: u64,
+    pub output_stream_errors: u64,
+    pub input_interruptions: u64,
     pub max_frame_gap_ms: u64,
     pub stalls: u64,
+}
+
+impl CaptureHealth {
+    pub fn stream_errors(&self) -> u64 {
+        self.output_stream_errors
+            .saturating_add(self.input_interruptions)
+    }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -97,7 +105,7 @@ impl HealthTracker {
     fn update_counters(&mut self, stats: Option<AudioStats>) {
         if let Some(stats) = stats {
             self.totals.dropped_frames = stats.dropped_frames;
-            self.totals.stream_errors = stats.stream_errors;
+            self.totals.output_stream_errors = stats.stream_errors;
         }
     }
 
@@ -111,10 +119,12 @@ impl HealthTracker {
                 .totals
                 .dropped_frames
                 .saturating_sub(self.last_totals.dropped_frames),
-            stream_errors: self
+            // A read interruption ends capture and is reported in the final summary.
+            input_interruptions: 0,
+            output_stream_errors: self
                 .totals
-                .stream_errors
-                .saturating_sub(self.last_totals.stream_errors),
+                .output_stream_errors
+                .saturating_sub(self.last_totals.output_stream_errors),
             max_frame_gap_ms: self.window_gap_ms,
             stalls: self.totals.stalls - self.last_totals.stalls,
         };
@@ -179,7 +189,8 @@ mod tests {
                 window_ms: 10_000,
                 input_frames: 160,
                 dropped_frames: 2,
-                stream_errors: 1,
+                output_stream_errors: 1,
+                input_interruptions: 0,
                 max_frame_gap_ms: 9_000,
                 stalls: 1,
             }
@@ -187,7 +198,7 @@ mod tests {
         let ongoing = health.sample(time(30), Some(counters(2, 1)));
         assert_eq!(ongoing.input_frames, 0);
         assert_eq!(ongoing.dropped_frames, 0);
-        assert_eq!(ongoing.stream_errors, 0);
+        assert_eq!(ongoing.stream_errors(), 0);
         assert_eq!(ongoing.max_frame_gap_ms, 19_000);
         assert_eq!(ongoing.stalls, 0);
 
@@ -205,7 +216,8 @@ mod tests {
                     window_ms: 34_000,
                     input_frames: 560,
                     dropped_frames: 5,
-                    stream_errors: 2,
+                    output_stream_errors: 2,
+                    input_interruptions: 0,
                     max_frame_gap_ms: 20_000,
                     stalls: 2,
                 },

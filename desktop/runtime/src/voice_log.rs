@@ -118,6 +118,8 @@ struct Metrics {
     input_frames: u64,
     dropped_frames: u64,
     stream_errors: u64,
+    input_interruptions: u64,
+    output_stream_errors: u64,
     max_frame_gap_ms: u64,
     stalls: u64,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -132,7 +134,9 @@ impl From<e1_microphone::CaptureHealth> for Metrics {
             window_ms: h.window_ms,
             input_frames: h.input_frames,
             dropped_frames: h.dropped_frames,
-            stream_errors: h.stream_errors,
+            stream_errors: h.stream_errors(),
+            input_interruptions: h.input_interruptions,
+            output_stream_errors: h.output_stream_errors,
             max_frame_gap_ms: h.max_frame_gap_ms,
             stalls: h.stalls,
             ..Self::default()
@@ -404,13 +408,17 @@ mod tests {
             window_ms: 10000,
             input_frames: 123,
             dropped_frames: 4,
-            stream_errors: 2,
+            output_stream_errors: 2,
+            input_interruptions: 0,
             stalls: 1,
             max_frame_gap_ms: 2100,
         };
         t.health(sample);
         t.summary(e1_microphone::CaptureSummary {
-            totals: sample,
+            totals: e1_microphone::CaptureHealth {
+                input_interruptions: 1,
+                ..sample
+            },
             capture_ms: Some(9000),
             stop_ms: Some(76),
         });
@@ -428,10 +436,13 @@ mod tests {
             rows[1]["metrics"],
             serde_json::json!({
                 "window_ms":10000, "input_frames":123, "dropped_frames":4,
-                "stream_errors":2, "stalls":1, "max_frame_gap_ms":2100
+                "stream_errors":2, "input_interruptions":0, "output_stream_errors":2, "stalls":1, "max_frame_gap_ms":2100
             })
         );
         assert_eq!(rows[2]["event"], "mic_summary");
+        assert_eq!(rows[2]["metrics"]["input_interruptions"], 1);
+        assert_eq!(rows[2]["metrics"]["output_stream_errors"], 2);
+        assert_eq!(rows[2]["metrics"]["stream_errors"], 3);
         assert_eq!(rows[2]["metrics"]["capture_ms"], 9000);
         assert_eq!(rows[2]["metrics"]["stop_ms"], 76);
     }

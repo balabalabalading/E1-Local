@@ -27,9 +27,9 @@ E1_TEST_APP="$PWD/desktop/macos/target/release/E1 Local.app" python3.11 desktop/
 
 按随机 `trace_id` 串联一次请求。直接采音从软件接受按键启动意图算起，输入法从观察到有效占用请求算起。查看 `mic_first_frame` 的 `trigger_ms` 可得到该起点到输出端接受首帧的时间，`elapsed_ms` 则从采音请求算起。无可靠上游时省略 `trigger_ms`。快捷键转发单独编号，不能仅凭 `at_ms` 相邻推断因果。按手动、按键、输入法分别标记进程内首次请求（`attempt=first`）和后续请求，预热命中另看 `mic_prepare`。
 
-采音控制器启动后每 10 秒记录一次 `mic_health`。查看 `metrics` 中的实际窗口毫秒数 `window_ms`、接收的输入帧数 `input_frames`、输出丢帧数 `dropped_frames`、流错误数 `stream_errors`、最大收帧间隔 `max_frame_gap_ms` 和停顿次数 `stalls`。首帧后连续至少 1 秒未接受新音频计一次停顿，同一次停顿跨窗口不重复计数。窗口可显示仍在延长的间隔。长会话和静音本身不算停顿。
+采音控制器启动后每 10 秒记录一次 `mic_health`。查看 `metrics` 中的实际窗口毫秒数 `window_ms`、接收的输入帧数 `input_frames`、输出丢帧数 `dropped_frames`、流错误总数 `stream_errors`、最大收帧间隔 `max_frame_gap_ms` 和停顿次数 `stalls`。首帧后连续至少 1 秒未接受新音频计一次停顿，同一次停顿跨窗口不重复计数。窗口可显示仍在延长的间隔。长会话和静音本身不算停顿。
 
-`mic_summary` 汇总整次采音，不能和窗口增量相加。`capture_ms` 从接受首帧到首次请求停止或采音结束，尾部排空的帧只计入总帧数。`stop_ms` 从停止请求到本地释放，远端确认另看 `mic_remote_stop`。缺少起点或终点时省略对应耗时。准备失败或取消标为 `unstarted`，未进入采音的拒绝和排队撤销看 `mic_end`。写入失败或队列已满时可能缺少事件。
+`mic_summary` 汇总整次采音，不能和窗口增量相加。`stream_errors` 是采音输入中断次数 `input_interruptions` 与输出流错误数 `output_stream_errors` 之和。输入流意外结束会终止采音，只在摘要计一次，和 `mic_end=stream_interrupted` 指同一事件。主动停止及连接建立失败不计为输入中断。`capture_ms` 从接受首帧到首次请求停止或采音结束，尾部排空的帧只计入总帧数。`stop_ms` 从停止请求到本地释放，远端确认另看 `mic_remote_stop`。缺少起点或终点时省略对应耗时。准备失败或取消标为 `unstarted`，未进入采音的拒绝和排队撤销看 `mic_end`。写入失败或队列已满时可能缺少事件。
 
 普通构建和发行包在编译时排除语音诊断实现。发行检查会拒绝包含个人诊断代码的可执行文件。
 

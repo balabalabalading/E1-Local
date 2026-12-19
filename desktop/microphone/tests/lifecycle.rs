@@ -772,6 +772,7 @@ fn diagnostic_events_observe_first_complete_frame_and_terminal_cleanup() {
         .collect();
     assert_eq!(summaries.len(), 1);
     assert_eq!(summaries[0].totals.input_frames, 2);
+    assert_eq!(summaries[0].totals.stream_errors(), 0);
     assert!(summaries[0].capture_ms.is_some());
     assert!(summaries[0].stop_ms.is_some());
     assert!(recorded.contains(&(DiagnosticEvent::RemoteAcknowledged, true)));
@@ -792,8 +793,20 @@ fn diagnostic_events_classify_stream_loss_without_exposing_error_text() {
     m.start_with_diagnostics(move |event| captured.lock().unwrap().push(event))
         .unwrap();
     wait(&m, Phase::Failed);
+    let recorded = recorded.lock().unwrap();
+    let summaries: Vec<_> = recorded
+        .iter()
+        .filter_map(|event| match event {
+            DiagnosticEvent::Summary(summary) => Some(summary),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(summaries.len(), 1);
+    assert_eq!(summaries[0].totals.stream_errors(), 1);
+    assert_eq!(summaries[0].totals.input_interruptions, 1);
+    assert_eq!(summaries[0].totals.output_stream_errors, 0);
     assert_eq!(
-        recorded.lock().unwrap().last(),
+        recorded.last(),
         Some(&DiagnosticEvent::Finished(SessionResult::StreamInterrupted))
     );
 }

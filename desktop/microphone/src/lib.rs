@@ -274,6 +274,9 @@ impl Shared {
             if let Some(health) = s.health.take() {
                 let stats = s.sink.as_ref().and_then(|sink| sink.stats());
                 let mut summary = health.finish(Instant::now(), stats);
+                if s.diagnostic_failure == Some(SessionResult::StreamInterrupted) {
+                    summary.totals.input_interruptions = 1;
+                }
                 // Opening can expire while the driver still owns the output.
                 // Only a completed sink has an observed local release.
                 if s.sink.is_none() {
