@@ -45,13 +45,13 @@ struct KeySettingsView: View {
             }
         }
         PanelCard(title: "按键映射") {
-            HelpText("使用微信输入法时，请将语音按键映射为输入法中对应的快捷键。")
+            HelpText("按下实体键时按住对应快捷键，松开时释放。")
             Grid(alignment: .leading, horizontalSpacing: 10, verticalSpacing: 8) {
                 shortcutRow(.toggle)
                 Divider().gridCellUnsizedAxes(.horizontal)
-                shortcutRow(.hold)
-                Divider().gridCellUnsizedAxes(.horizontal)
                 shortcutRow(.stop)
+                Divider().gridCellUnsizedAxes(.horizontal)
+                shortcutRow(.hold)
             }
             Button("恢复默认快捷键") { save(.defaults) }
                 .disabled(savingUnavailable || mappings == .defaults)
@@ -63,12 +63,8 @@ struct KeySettingsView: View {
 
     private func shortcutRow(_ action: VoiceShortcutAction) -> some View {
         GridRow {
-            VStack(alignment: .leading, spacing: 3) {
-                Text(action.button).font(Theme.heading)
-                Text(action.instruction).font(.callout).foregroundStyle(.secondary)
-                    .fixedSize(horizontal: false, vertical: true)
-            }
-            .frame(maxWidth: .infinity, alignment: .leading)
+            Text(action.button).font(Theme.heading)
+                .frame(maxWidth: .infinity, alignment: .leading)
             Text(mappings[action].voiceLabel)
                 .font(.caption.monospaced()).multilineTextAlignment(.trailing)
                 .fixedSize(horizontal: false, vertical: true)

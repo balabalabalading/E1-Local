@@ -178,68 +178,44 @@ fn valid(shortcut: &Shortcut) -> bool {
 }
 
 struct Stroke {
-    pressed: Vec<(u16, u64)>,
-    flags: u64,
-}
-
-impl Stroke {
-    fn press(
-        shortcut: &Shortcut,
-        inherited: Option<&Self>,
-        emit: &mut impl FnMut(u16, bool, u64) -> bool,
-    ) -> Result<Self, &'static str> {
-        let mut stroke = Self {
-            pressed: Vec::with_capacity(shortcut.modifiers.len() + 1),
-            flags: inherited.map_or(0, |held| held.flags),
-        };
-        for key in shortcut.modifiers.iter().copied().chain([shortcut.key]) {
-            // Each synthetic key can be down only once. Keep shared modifiers
-            // and the MARK primary key owned by MARK until it is released.
-            if inherited.is_some_and(|held| held.pressed.iter().any(|&(owned, _)| owned == key)) {
-                continue;
-            }
-            let flag = if key == 63 {
-                FN_FLAG
-            } else {
-                modifier_flag(key).unwrap_or(0)
-            };
-            let flags = stroke.flags | flag;
-            if !emit(key, true, flags) {
-                stroke.release(emit);
-                return Err("发送快捷键失败，请检查辅助功能权限。");
-            }
-            stroke.pressed.push((key, stroke.flags));
-            stroke.flags = flags;
-        }
-        Ok(stroke)
-    }
-
-    fn release(self, emit: &mut impl FnMut(u16, bool, u64) -> bool) -> bool {
-        let mut ok = true;
-        for (key, flags) in self.pressed.into_iter().rev() {
-            // Retry the failed release alone. Never repeat a successful press.
-            ok = (emit(key, false, flags) || emit(key, false, flags)) && ok;
-        }
-        ok
-    }
+    code: u16,
+    keys: Vec<u16>,
+    #[cfg(feature = "local-voice-logs")]
+    trace: crate::voice_log::Trace,
 }
 
 pub(super) struct Mapping<Emit: FnMut(u16, bool, u64) -> bool> {
     down: BTreeSet<u16>,
-    held: Option<Stroke>,
-    #[cfg(feature = "local-voice-logs")]
-    held_trace: Option<crate::voice_log::Trace>,
+    // Keep the actual keys pressed, even if settings change before key-up.
+    held: Vec<Stroke>,
     emit: Emit,
 }
+
 impl<Emit: FnMut(u16, bool, u64) -> bool> Mapping<Emit> {
     pub(super) fn new(emit: Emit) -> Self {
         Self {
             down: BTreeSet::new(),
-            held: None,
-            #[cfg(feature = "local-voice-logs")]
-            held_trace: None,
+            held: Vec::new(),
             emit,
         }
+    }
+
+    fn is_held(&self, key: u16) -> bool {
+        self.held.iter().any(|stroke| stroke.keys.contains(&key))
+    }
+
+    fn flags(&self) -> u64 {
+        self.held
+            .iter()
+            .flat_map(|stroke| &stroke.keys)
+            .fold(0, |flags, &key| {
+                flags
+                    | if key == 63 {
+                        FN_FLAG
+                    } else {
+                        modifier_flag(key).unwrap_or(0)
+                    }
+            })
     }
 
     pub(super) fn event(
@@ -250,8 +226,10 @@ impl<Emit: FnMut(u16, bool, u64) -> bool> Mapping<Emit> {
         allowed: impl FnOnce() -> bool,
     ) -> Result<Option<u16>, &'static str> {
         if !fresh_press(&mut self.down, code, value) {
-            if code == MARK && value == 0 {
-                self.release_mark(false)?;
+            if value == 0 {
+                if let Some(index) = self.held.iter().position(|stroke| stroke.code == code) {
+                    self.release(index, false)?;
+                }
             }
             return Ok(None);
         }
@@ -261,7 +239,7 @@ impl<Emit: FnMut(u16, bool, u64) -> bool> Mapping<Emit> {
         #[cfg(feature = "local-voice-logs")]
         let trace = {
             let trace = crate::voice_log::Trace::new();
-            trace.emit("shortcut_press", if code == MARK { "hold" } else { "tap" });
+            trace.emit("shortcut_press", "hold");
             trace
         };
         #[cfg(feature = "local-voice-logs")]
@@ -276,76 +254,77 @@ impl<Emit: FnMut(u16, bool, u64) -> bool> Mapping<Emit> {
             dispatch("missing_mapping");
             return Err("该按键的快捷键尚未配置。");
         };
-        if code == MARK {
-            self.held = Some(
-                Stroke::press(shortcut, None, &mut self.emit).inspect_err(|_| {
+        let index = self.held.len();
+        self.held.push(Stroke {
+            code,
+            keys: Vec::with_capacity(shortcut.modifiers.len() + 1),
+            #[cfg(feature = "local-voice-logs")]
+            trace,
+        });
+        for key in shortcut.modifiers.iter().copied().chain([shortcut.key]) {
+            let shared = self.is_held(key);
+            self.held[index].keys.push(key);
+            if !shared {
+                let flags = self.flags();
+                if !(self.emit)(key, true, flags) {
+                    self.held[index].keys.pop();
                     #[cfg(feature = "local-voice-logs")]
                     dispatch("press_failed");
-                })?,
-            );
-            #[cfg(feature = "local-voice-logs")]
-            {
-                self.held_trace = Some(trace);
-                dispatch("pressed");
+                    let _ = self.release(index, true);
+                    return Err("发送快捷键失败，请检查辅助功能权限。");
+                }
             }
-        } else {
-            if self
-                .held
-                .as_ref()
-                .is_some_and(|held| held.pressed.iter().any(|&(key, _)| key == shortcut.key))
-            {
-                #[cfg(feature = "local-voice-logs")]
-                dispatch("held_key_conflict");
-                return Ok(Some(code));
-            }
-            let tap =
-                Stroke::press(shortcut, self.held.as_ref(), &mut self.emit).inspect_err(|_| {
-                    #[cfg(feature = "local-voice-logs")]
-                    dispatch("press_failed");
-                })?;
-            if !tap.release(&mut self.emit) {
-                #[cfg(feature = "local-voice-logs")]
-                dispatch("release_failed");
-                return Err("释放快捷键失败，请检查辅助功能权限。");
-            }
-            #[cfg(feature = "local-voice-logs")]
-            dispatch("sent");
         }
+        #[cfg(feature = "local-voice-logs")]
+        dispatch("pressed");
         Ok(Some(code))
     }
 
     #[cfg(feature = "local-voice-logs")]
     pub(super) fn stream_ended(&self, cancelled: bool) {
         if !cancelled {
-            self.held_trace
-                .unwrap_or_else(crate::voice_log::Trace::new)
-                .emit("shortcut_stream", "disconnected");
+            if self.held.is_empty() {
+                crate::voice_log::Trace::new().emit("shortcut_stream", "disconnected");
+            }
+            for stroke in &self.held {
+                stroke.trace.emit("shortcut_stream", "disconnected");
+            }
         }
     }
 
-    fn release_mark(&mut self, _cleanup: bool) -> Result<(), &'static str> {
-        if let Some(held) = self.held.take() {
-            let released = held.release(&mut self.emit);
-            #[cfg(feature = "local-voice-logs")]
-            if let Some(trace) = self.held_trace.take() {
-                let detail = match (_cleanup, released) {
-                    (false, true) => "released",
-                    (false, false) => "release_failed",
-                    (true, true) => "cleanup_released",
-                    (true, false) => "cleanup_release_failed",
-                };
-                trace.emit("shortcut_release", detail);
+    fn release(&mut self, index: usize, _cleanup: bool) -> Result<(), &'static str> {
+        let mut released = true;
+        while let Some(key) = self.held[index].keys.pop() {
+            // Only the last physical owner releases a shared keyboard key.
+            if !self.is_held(key) {
+                let flags = self.flags();
+                if !(self.emit)(key, false, flags) && !(self.emit)(key, false, flags) {
+                    released = false;
+                }
             }
-            if !released {
-                return Err("释放快捷键失败，请检查辅助功能权限。");
-            }
+        }
+        let _stroke = self.held.remove(index);
+        #[cfg(feature = "local-voice-logs")]
+        _stroke.trace.emit(
+            "shortcut_release",
+            match (_cleanup, released) {
+                (false, true) => "released",
+                (false, false) => "release_failed",
+                (true, true) => "cleanup_released",
+                (true, false) => "cleanup_release_failed",
+            },
+        );
+        if !released {
+            return Err("释放快捷键失败，请检查辅助功能权限。");
         }
         Ok(())
     }
 }
 impl<Emit: FnMut(u16, bool, u64) -> bool> Drop for Mapping<Emit> {
     fn drop(&mut self) {
-        let _ = self.release_mark(true);
+        while !self.held.is_empty() {
+            let _ = self.release(self.held.len() - 1, true);
+        }
     }
 }
 
@@ -550,7 +529,7 @@ mod tests {
         mapping
             .event(MARK, 1, &settings.shortcuts, || true)
             .unwrap();
-        let released = mapping.held_trace.unwrap();
+        let released = mapping.held[0].trace;
         mapping
             .event(MARK, 2, &settings.shortcuts, || true)
             .unwrap();
@@ -566,7 +545,7 @@ mod tests {
         mapping
             .event(MARK, 1, &settings.shortcuts, || true)
             .unwrap();
-        let cleanup = mapping.held_trace.unwrap();
+        let cleanup = mapping.held[0].trace;
         drop(mapping);
         assert_eq!(
             crate::voice_log::events(released),
@@ -595,7 +574,7 @@ mod tests {
             mapping
                 .event(MARK, 1, &settings.shortcuts, || true)
                 .unwrap();
-            let held = mapping.held_trace.unwrap();
+            let held = mapping.held[0].trace;
             mapping.stream_ended(cancelled);
             drop(mapping);
             let events = crate::voice_log::events(held);
@@ -611,7 +590,7 @@ mod tests {
     }
 
     #[test]
-    fn physical_edges_dispatch_taps_and_hold_without_any_audio_state() {
+    fn physical_edges_hold_shortcuts_without_any_audio_state() {
         let events = RefCell::new(Vec::new());
         let mut mapping = Mapping::new(|key, pressed, flags| {
             events.borrow_mut().push((key, pressed, flags));
@@ -638,6 +617,7 @@ mod tests {
             (4, 0, None),
             (6, 1, Some(6)),
             (4, 1, Some(4)),
+            (4, 0, None),
         ] {
             assert_eq!(
                 mapping
@@ -677,6 +657,37 @@ mod tests {
     }
 
     #[test]
+    fn stop_fn_follows_physical_edges_and_releases_on_disconnect() {
+        let mut shortcuts = VoiceShortcuts {
+            hold: chord(36, &[]),
+            stop: chord(63, &[]),
+            ..VoiceShortcuts::default()
+        }
+        .settings()
+        .shortcuts;
+        let events = RefCell::new(Vec::new());
+        let mut mapping = Mapping::new(|key, down, flags| {
+            events.borrow_mut().push((key, down, flags));
+            true
+        });
+        for value in [1, 2, 1] {
+            mapping.event(STOP, value, &shortcuts, || true).unwrap();
+        }
+        assert_eq!(&*events.borrow(), &[(63, true, FN_FLAG)]);
+        shortcuts.insert(STOP, chord(122, &[]));
+        mapping.event(STOP, 0, &shortcuts, || false).unwrap();
+        mapping.event(STOP, 0, &shortcuts, || false).unwrap();
+        assert_eq!(&*events.borrow(), &[(63, true, FN_FLAG), (63, false, 0)]);
+        shortcuts.insert(STOP, chord(63, &[]));
+        mapping.event(STOP, 1, &shortcuts, || true).unwrap();
+        drop(mapping);
+        assert_eq!(
+            &events.borrow()[2..],
+            &[(63, true, FN_FLAG), (63, false, 0)]
+        );
+    }
+
+    #[test]
     fn return_can_be_assigned_to_each_button_and_stop_uses_its_own_mapping() {
         for code in [RECORD, MARK, STOP] {
             let mut config = VoiceShortcuts {
@@ -696,7 +707,11 @@ mod tests {
                 events.borrow_mut().push((key, pressed, flags));
                 true
             });
-            for value in [1, 1, 2, 0, 0, 1, 0] {
+            mapping
+                .event(code, 1, &settings.shortcuts, || true)
+                .unwrap();
+            assert_eq!(&*events.borrow(), &[(36, true, 0)], "physical key {code}");
+            for value in [1, 2, 0, 0, 1, 0] {
                 mapping
                     .event(code, value, &settings.shortcuts, || true)
                     .unwrap();
@@ -710,6 +725,10 @@ mod tests {
                 events.borrow_mut().clear();
                 mapping
                     .event(STOP, 1, &settings.shortcuts, || true)
+                    .unwrap();
+                assert_eq!(&*events.borrow(), &[(122, true, 0)]);
+                mapping
+                    .event(STOP, 0, &settings.shortcuts, || true)
                     .unwrap();
                 assert_eq!(&*events.borrow(), &[(122, true, 0), (122, false, 0)]);
             }
@@ -780,6 +799,7 @@ mod tests {
         mapping.event(2, 1, &settings.shortcuts, || true).unwrap();
         mapping.event(4, 1, &settings.shortcuts, || true).unwrap();
         mapping.event(2, 0, &settings.shortcuts, || false).unwrap();
+        mapping.event(4, 0, &settings.shortcuts, || false).unwrap();
 
         let ctrl = modifier_flag(62).unwrap();
         let both = ctrl | modifier_flag(55).unwrap();
@@ -790,9 +810,9 @@ mod tests {
                 (4, true, ctrl),
                 (55, true, both),
                 (9, true, both),
+                (4, false, both),
                 (9, false, both),
                 (55, false, ctrl),
-                (4, false, ctrl),
                 (62, false, 0)
             ]
         );

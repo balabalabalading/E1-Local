@@ -424,7 +424,7 @@ impl KeyManager {
                     crate::input_changed();
                 }
             }
-            // Mapping drops before reporting idle. A held MARK key is released
+            // Mapping drops before reporting idle. All held keys are released
             // even when the connection ends without a physical release edge.
             Ok(())
         })();

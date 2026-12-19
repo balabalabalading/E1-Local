@@ -13,13 +13,6 @@ enum VoiceShortcutAction: String, Identifiable {
         case .stop: "STOP 键"
         }
     }
-    var instruction: String {
-        switch self {
-        case .toggle: "按一次发送快捷键"
-        case .hold: "按住发送，松开释放"
-        case .stop: "按一次发送快捷键"
-        }
-    }
 }
 
 struct VoiceShortcutMappings: Equatable {
