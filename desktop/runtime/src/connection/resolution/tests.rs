@@ -5,7 +5,9 @@ use std::thread;
 
 static SERIAL: Mutex<()> = Mutex::new(());
 pub(crate) fn serial() -> std::sync::MutexGuard<'static, ()> {
-    SERIAL.lock().unwrap()
+    // This lock only serializes fixtures. Preserve the original failure
+    // without turning unrelated scenarios into secondary poison errors.
+    SERIAL.lock().unwrap_or_else(|error| error.into_inner())
 }
 struct FakeDiscovery {
     addresses: Vec<SocketAddr>,
@@ -338,17 +340,23 @@ fn secure_candidates_reject_wrong_ca_and_plaintext_without_legacy_retry() {
             socket
                 .set_read_timeout(Some(Duration::from_secs(1)))
                 .unwrap();
-            if plain {
+            let _keep_open = if plain {
                 let mut prefix = [0; 5];
                 socket.read_exact(&mut prefix).unwrap();
                 assert_eq!(prefix[0], 22); // TLS record, never HELLO2/legacy AUTH
+                // A close with an unread ClientHello payload can reset TCP on
+                // Windows before the peer actually observes the invalid reply.
+                let len = u16::from_be_bytes([prefix[3], prefix[4]]) as usize;
+                let mut hello = vec![0; len];
+                socket.read_exact(&mut hello).unwrap();
                 socket.write_all(b"OK E1-WIFI/0.1.0\n").unwrap();
-                drop(socket);
+                Some(socket)
             } else {
                 assert!(wrong_identity
                     .accept(socket, Duration::from_secs(1))
                     .is_err());
-            }
+                None
+            };
             done.recv_timeout(Duration::from_secs(2)).unwrap();
             listener.set_nonblocking(true).unwrap();
             assert_eq!(
@@ -361,7 +369,10 @@ fn secure_candidates_reject_wrong_ca_and_plaintext_without_legacy_retry() {
             .resolve(resolver.cached(), &|| false)
             .err()
             .unwrap();
-        assert!(matches!(error, Error::Authentication | Error::Protocol(_)));
+        assert!(
+            matches!(error, Error::Authentication | Error::Protocol(_)),
+            "unexpected rejection class for plaintext={plain}: {error:?}"
+        );
         finished.send(()).unwrap();
         server.join().unwrap();
     }

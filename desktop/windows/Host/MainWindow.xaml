@@ -78,6 +78,7 @@
             <Setter Property="LineHeight" Value="23"/>
         </Style>
     </Window.Resources>
+    <Border x:Name="ClientArea" Background="{Binding Background, RelativeSource={RelativeSource AncestorType=Window}}">
     <Grid Margin="28,22,28,20">
         <Grid.RowDefinitions>
             <RowDefinition Height="Auto"/>
@@ -96,7 +97,7 @@
         </DockPanel>
         <TabControl x:Name="Pages" Grid.Row="1" BorderThickness="0" Background="Transparent" Padding="0,15,0,0">
             <TabItem Header="设备诊断">
-                <Grid>
+                <Grid TextElement.FontWeight="Normal" TextElement.Foreground="#182C30">
                     <Grid.RowDefinitions>
                         <RowDefinition Height="Auto"/>
                         <RowDefinition Height="*"/>
@@ -118,7 +119,7 @@
                                 <ItemsControl x:Name="Checks" Margin="18,4">
                                     <ItemsControl.ItemTemplate>
                                         <DataTemplate>
-                                            <Border BorderBrush="#EDF1F0" BorderThickness="0,0,0,1" Padding="0,11">
+                                            <Border BorderBrush="#EDF1F0" BorderThickness="0,0,0,1" Padding="0,7">
                                                 <Grid>
                                                     <Grid.ColumnDefinitions>
                                                         <ColumnDefinition Width="136"/>
@@ -126,7 +127,27 @@
                                                         <ColumnDefinition Width="*"/>
                                                     </Grid.ColumnDefinitions>
                                                     <TextBlock FontWeight="SemiBold" Text="{Binding Name}" VerticalAlignment="Center"/>
-                                                    <TextBlock Grid.Column="1" Foreground="#48605F" Text="{Binding State}" VerticalAlignment="Center"/>
+                                                    <TextBlock Grid.Column="1" Text="{Binding State}" VerticalAlignment="Center">
+                                                        <TextBlock.Style>
+                                                            <Style TargetType="TextBlock">
+                                                                <Setter Property="Foreground" Value="#586C70"/>
+                                                                <Style.Triggers>
+                                                                    <DataTrigger Binding="{Binding State}" Value="通过">
+                                                                        <Setter Property="Foreground" Value="#087064"/>
+                                                                    </DataTrigger>
+                                                                    <DataTrigger Binding="{Binding State}" Value="已发现">
+                                                                        <Setter Property="Foreground" Value="#087064"/>
+                                                                    </DataTrigger>
+                                                                    <DataTrigger Binding="{Binding State}" Value="需授权">
+                                                                        <Setter Property="Foreground" Value="#8F5108"/>
+                                                                    </DataTrigger>
+                                                                    <DataTrigger Binding="{Binding State}" Value="未通过">
+                                                                        <Setter Property="Foreground" Value="#A33832"/>
+                                                                    </DataTrigger>
+                                                                </Style.Triggers>
+                                                            </Style>
+                                                        </TextBlock.Style>
+                                                    </TextBlock>
                                                     <TextBlock Grid.Column="2" Style="{StaticResource Body}" Text="{Binding Advice}"/>
                                                 </Grid>
                                             </Border>
@@ -169,4 +190,5 @@
         <TextBlock Grid.Row="2" Margin="0,16,0,0" FontSize="12" Foreground="#516868"
                    Text="所有检查均在本机完成。报告仅在手动保存时写入磁盘。"/>
     </Grid>
+    </Border>
 </Window>

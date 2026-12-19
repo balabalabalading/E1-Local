@@ -63,14 +63,16 @@ internal static class Smoke
                     await check;
                     Require(window.HasReport && calls == 1);
                     window.UpdateLayout();
+                    Require(window.Results.ScrollableHeight == 0);
                     if (args.Length > 0)
                     {
                         Directory.CreateDirectory(args[0]);
                         foreach (int dpi in new[] { 96, 144, 192 })
                         {
-                            var image = new RenderTargetBitmap((int)(window.ActualWidth * dpi / 96),
-                                (int)(window.ActualHeight * dpi / 96), dpi, dpi, PixelFormats.Pbgra32);
-                            image.Render(window);
+                            var client = window.ClientArea;
+                            var image = new RenderTargetBitmap((int)Math.Ceiling(client.ActualWidth * dpi / 96),
+                                (int)Math.Ceiling(client.ActualHeight * dpi / 96), dpi, dpi, PixelFormats.Pbgra32);
+                            image.Render(client);
                             var encoder = new PngBitmapEncoder();
                             encoder.Frames.Add(BitmapFrame.Create(image));
                             using var file = File.Create(Path.Combine(args[0], $"{state}-{dpi}.png"));
