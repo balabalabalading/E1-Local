@@ -3,15 +3,17 @@
 set -euo pipefail
 cd "$(dirname "$0")/../.."
 source desktop/macos/toolchain.sh
+ci=0
 render=0
 hardware=0
 delivery=0
 for arg in "$@"; do
     case "$arg" in
+        --ci) ci=1 ;;
         --render) render=1 ;;
         --delivery) delivery=1 ;;
         --build-hardware) hardware=1 ;;
-        *) echo "Usage: $0 [--render] [--delivery] [--build-hardware]" >&2; exit 2 ;;
+        *) echo "Usage: $0 [--ci] [--render] [--delivery] [--build-hardware]" >&2; exit 2 ;;
     esac
 done
 build_runtime --release
@@ -26,6 +28,7 @@ common=("$host/Sources/Native.swift" "$host/Sources/SyncPolicy.swift")
 "${swift[@]}" "${common[@]}" "$host/Tests/SyncPolicyTests.swift" "${link[@]}" -o "$tests/policy"
 "$tests/policy"
 
+if [[ "$ci" == 1 ]]; then swift+=(-D E1_CI); fi
 views=()
 for file in "$host"/Sources/*.swift; do
     if [[ "$file" != "$host/Sources/App.swift" ]]; then views+=("$file"); fi

@@ -577,3 +577,40 @@ fn actual_microphone_transport_follows_the_capture_lifecycle() {
     wait_phase(&manager, "stopped");
     assert_eq!(manager.actual_transport(), None);
 }
+
+#[cfg(feature = "local-voice-logs")]
+#[test]
+fn observed_demand_keeps_its_trace_when_queued_behind_a_stop() {
+    let (manager, _, _) = setup(Duration::from_millis(190), false);
+    manager.select_output("virtual").unwrap();
+    let first = Trace::new();
+    first.emit("input_demand_edge", "opened");
+    manager
+        .consumer_demand_with_origin(true, Some(first))
+        .unwrap();
+    wait_phase(&manager, "running");
+    manager.consumer_demand(false).unwrap();
+
+    let second = Trace::new();
+    second.emit("input_demand_edge", "opened");
+    manager
+        .consumer_demand_with_origin(true, Some(second))
+        .unwrap();
+    wait_phase(&manager, "running");
+    manager.consumer_demand(false).unwrap();
+    wait_phase(&manager, "stopped");
+
+    let first = crate::voice_log::events(first);
+    let second = crate::voice_log::events(second);
+    for events in [&first, &second] {
+        assert_eq!(events[0], ("input_demand_edge", "opened"));
+        assert_eq!(events[1], ("mic_request", "consumer"));
+        assert!(events.contains(&("mic_start", "accepted")));
+        assert_eq!(
+            events.iter().filter(|(kind, _)| *kind == "mic_end").count(),
+            1
+        );
+    }
+    assert!(!first.contains(&("mic_queued", "consumer")));
+    assert!(second.contains(&("mic_queued", "consumer")));
+}

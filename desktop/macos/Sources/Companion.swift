@@ -11,7 +11,7 @@ private func notifyInputChange() {
 #if LOCAL_VOICE_LOGS
 private enum VoiceInputLog: UInt8 {
     case occupancyOpened = 0, occupancyClosed = 1
-    case demandOpened = 2, demandClosed = 3, stale = 4, inactive = 5
+    case demandClosed = 3, stale = 4, inactive = 5
 
     func record() {
         e1_voice_input_log(rawValue)
@@ -444,12 +444,16 @@ final class Companion {
 
     private func requestDemand(_ active: Bool) {
 #if LOCAL_VOICE_LOGS
-        (active ? VoiceInputLog.demandOpened : .demandClosed).record()
+        let token = active ? e1_voice_demand_open() : 0
+        if !active { VoiceInputLog.demandClosed.record() }
 #endif
         demandVersion &+= 1
         let generation = demandVersion
         let prior = demandTask
         demandTask = Task {
+#if LOCAL_VOICE_LOGS
+            defer { if token != 0 { e1_voice_demand_discard(token) } }
+#endif
             await prior?.value
             guard !exiting, !suspended else {
 #if LOCAL_VOICE_LOGS
@@ -469,7 +473,12 @@ final class Companion {
             do {
                 // The runtime keeps one live request across its own stop ACK.
                 // A subsequent close cancels it without polling the whole app.
-                _ = try await Native.call(MicDemand(active: active))
+#if LOCAL_VOICE_LOGS
+                let demand = MicDemand(active: active, voiceDemandToken: token == 0 ? nil : token)
+#else
+                let demand = MicDemand(active: active)
+#endif
+                _ = try await Native.call(demand)
                 if !suspended && !exiting && generation == demandVersion { inputChanged() }
             } catch {
                 if generation == demandVersion && !suspended && !exiting { message = error.localizedDescription }
