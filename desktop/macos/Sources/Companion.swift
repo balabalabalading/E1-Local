@@ -308,7 +308,7 @@ final class Companion {
     var followEnabled: Bool { resident.output != nil }
     var keysWaiting: Bool { keysEnabled && !suspended && state?.keys.listening != true }
     var keysDetail: String {
-        if !keysEnabled { return "用录音与暂停键和 MARK 键发快捷键" }
+        if !keysEnabled { return "用录音与暂停键、MARK 键和 STOP 键发快捷键" }
         if suspended { return "已暂停" }
         if state?.keys.settings.needsAccess == true && state?.keys.accessibilityGranted == false {
             return "需要辅助功能权限"
@@ -326,12 +326,12 @@ final class Companion {
         return VoiceShortcutAction(rawValue: String(code))?.button ?? "其他 E1 按键（未映射）"
     }
 
-    func setVoiceShortcuts(toggle: Shortcut, hold: Shortcut) {
+    func setVoiceShortcuts(toggle: Shortcut, hold: Shortcut, stop: Shortcut) {
         guard action.isEmpty, !deleting, !suspended, !exiting, state?.usb.active != true else {
             message = "当前操作尚未结束，快捷键未保存。"
             return
         }
-        let request = SetVoiceShortcuts(toggle: toggle, hold: hold)
+        let request = SetVoiceShortcuts(toggle: toggle, hold: hold, stop: stop)
         message = nil
         result = nil
         start(request, name: request.action) { [weak self] _ in
@@ -849,7 +849,12 @@ extension KeySettings {
     var needsAccess: Bool { bindings.values.contains { ["shortcut","pushToTalk","tapVoice"].contains($0) } }
     var needsAudio: Bool { bindings.values.contains { ["tapVoice","microphone","pushToTalk"].contains($0) } }
     var hasAction: Bool { needsAudio || bindings.values.contains("shortcut") }
-    static let weType = Self(bindings: ["2":"shortcut", "3":"none", "4":"shortcut", "5":"none", "6":"none"],
-                             trigger: 63, tapTrigger: nil,
-                             shortcuts: ["2":VoiceShortcutMappings.defaults.hold, "4":VoiceShortcutMappings.defaults.toggle])
+    static let weType: Self = {
+        let stop = VoiceShortcutAction.stop.rawValue
+        let defaults = VoiceShortcutMappings.defaults
+        var bindings = ["2":"shortcut", "3":"none", "4":"shortcut", "5":"none", "6":"none"]
+        bindings[stop] = "shortcut"
+        return Self(bindings: bindings, trigger: 63, tapTrigger: nil,
+                    shortcuts: ["2": defaults.hold, "4": defaults.toggle, stop: defaults.stop])
+    }()
 }

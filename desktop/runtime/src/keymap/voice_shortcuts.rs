@@ -8,6 +8,8 @@ use std::{
 
 pub(super) const MARK: u16 = 2;
 pub(super) const RECORD: u16 = 4;
+pub(super) const STOP: u16 = 3;
+const RETURN: u16 = 36;
 const FN_FLAG: u64 = 1 << 23;
 const INDEPENDENT_MODIFIERS: u64 = 0x1e0000;
 
@@ -16,7 +18,16 @@ const INDEPENDENT_MODIFIERS: u64 = 0x1e0000;
 pub(super) struct VoiceShortcuts {
     pub(super) toggle: Shortcut,
     pub(super) hold: Shortcut,
+    #[serde(default = "default_stop_shortcut")]
+    pub(super) stop: Shortcut,
 }
+fn default_stop_shortcut() -> Shortcut {
+    Shortcut {
+        key: RETURN,
+        modifiers: vec![],
+    }
+}
+
 impl Default for VoiceShortcuts {
     fn default() -> Self {
         Self {
@@ -28,6 +39,7 @@ impl Default for VoiceShortcuts {
                 key: 63,
                 modifiers: vec![],
             },
+            stop: default_stop_shortcut(),
         }
     }
 }
@@ -56,21 +68,27 @@ impl VoiceShortcuts {
         let mut settings = Settings::default();
         settings.bindings.insert(MARK, Action::Shortcut);
         settings.bindings.insert(RECORD, Action::Shortcut);
+        settings.bindings.insert(STOP, Action::Shortcut);
         settings.shortcuts.insert(MARK, self.hold);
         settings.shortcuts.insert(RECORD, self.toggle);
+        settings.shortcuts.insert(STOP, self.stop);
         settings
     }
 
     fn validate(&self) -> Result<(), &'static str> {
-        if !valid(&self.toggle) || !valid(&self.hold) {
+        if !valid(&self.toggle) || !valid(&self.hold) || !valid(&self.stop) {
             return Err(
                 "快捷键无效。请选择受支持的单键，或用修饰键搭配字母、数字、空格或 F1–F12。",
             );
         }
-        if self.toggle.key == self.hold.key
-            && modifier_groups(&self.toggle) == modifier_groups(&self.hold)
+        let conflicts = |left: &Shortcut, right: &Shortcut| {
+            left.key == right.key && modifier_groups(left) == modifier_groups(right)
+        };
+        if conflicts(&self.toggle, &self.hold)
+            || conflicts(&self.toggle, &self.stop)
+            || conflicts(&self.hold, &self.stop)
         {
-            return Err("录音与暂停键和 MARK 键需要不同的快捷键。");
+            return Err("录音与暂停键、MARK 键和 STOP 键需要不同的快捷键。");
         }
         Ok(())
     }
@@ -147,7 +165,9 @@ fn modifier_groups(shortcut: &Shortcut) -> u64 {
 fn valid(shortcut: &Shortcut) -> bool {
     let function = matches!(shortcut.key, 96..=101 | 103 | 109 | 111 | 118 | 120 | 122);
     if shortcut.modifiers.is_empty() {
-        return function || shortcut.key == 63 || modifier_flag(shortcut.key).is_some();
+        return function
+            || matches!(shortcut.key, RETURN | 63)
+            || modifier_flag(shortcut.key).is_some();
     }
     let alphanumeric_or_space = matches!(shortcut.key,
         0..=9 | 11..=23 | 25..=26 | 28..=29 | 31..=32 | 34..=35 | 37..=38 | 40 | 45..=46 | 49);
@@ -231,7 +251,7 @@ impl<Emit: FnMut(u16, bool, u64) -> bool> Mapping<Emit> {
             }
             return Ok(None);
         }
-        if !matches!(code, MARK | RECORD) {
+        if !matches!(code, MARK | RECORD | STOP) {
             return Ok(Some(code));
         }
         if !allowed() {
@@ -284,7 +304,12 @@ mod tests {
     }
 
     #[test]
-    fn isolated_profile_exposes_two_shortcuts_and_persists_only_a_valid_pair() {
+    fn bare_return_is_an_assignable_shortcut() {
+        assert!(valid(&chord(36, &[])));
+    }
+
+    #[test]
+    fn isolated_profile_exposes_three_shortcuts_and_persists_only_valid_configurations() {
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("voice-shortcuts.json");
         let legacy_file = dir.path().join("keymap-settings.json");
@@ -293,32 +318,41 @@ mod tests {
         let settings = VoiceShortcuts::load(Some(&path)).settings();
         assert_eq!(settings.shortcuts[&4], chord(9, &[62, 55]));
         assert_eq!(settings.shortcuts[&2], chord(63, &[]));
+        assert_eq!(settings.shortcuts[&STOP], chord(36, &[]));
         assert_eq!(settings.trigger, 63);
         assert_eq!(settings.tap_trigger, None);
-        assert_eq!(
-            settings.bindings,
-            BTreeMap::from([
-                (2, Action::Shortcut),
-                (3, Action::None),
-                (4, Action::Shortcut),
-                (5, Action::None),
-                (6, Action::None),
-            ])
-        );
+        let mut bindings = Settings::default().bindings;
+        for code in [MARK, RECORD, STOP] {
+            bindings.insert(code, Action::Shortcut);
+        }
+        assert_eq!(settings.bindings, bindings);
+
+        std::fs::write(
+            &path,
+            br#"{"toggle":{"key":4,"modifiers":[55]},"hold":{"key":61,"modifiers":[]}}"#,
+        )
+        .unwrap();
+        let migrated = VoiceShortcuts::load(Some(&path));
+        assert_eq!(migrated.toggle, chord(4, &[55]));
+        assert_eq!(migrated.hold, chord(61, &[]));
+        assert_eq!(migrated.stop, chord(36, &[]));
 
         let updated = VoiceShortcuts {
             toggle: chord(4, &[55]),
-            hold: chord(61, &[]),
+            hold: chord(36, &[]),
+            stop: chord(122, &[]),
         };
         updated.save(&path).unwrap();
         let loaded = VoiceShortcuts::load(Some(&path));
         assert_eq!(loaded.toggle, updated.toggle);
         assert_eq!(loaded.hold, updated.hold);
+        assert_eq!(loaded.stop, updated.stop);
         assert_eq!(std::fs::read(&legacy_file).unwrap(), b"legacy settings");
 
         let conflicting = VoiceShortcuts {
             toggle: chord(9, &[62, 55]),
             hold: chord(9, &[54, 59]),
+            ..VoiceShortcuts::default()
         };
         assert!(conflicting.save(&path).is_err());
         assert_eq!(VoiceShortcuts::load(Some(&path)).hold, updated.hold);
@@ -404,17 +438,20 @@ mod tests {
             let shortcuts = VoiceShortcuts {
                 toggle: chord(left, &[]),
                 hold: chord(right, &[]),
+                ..VoiceShortcuts::default()
             };
             assert_eq!(shortcuts.validate(), Ok(()), "single key {left}");
             let duplicate = VoiceShortcuts {
                 toggle: chord(left, &[]),
                 hold: chord(left, &[]),
+                ..VoiceShortcuts::default()
             };
             let opposite_side_chords = VoiceShortcuts {
                 toggle: chord(9, &[left]),
                 hold: chord(9, &[right]),
+                ..VoiceShortcuts::default()
             };
-            let conflict = Err("录音与暂停键和 MARK 键需要不同的快捷键。");
+            let conflict = Err("录音与暂停键、MARK 键和 STOP 键需要不同的快捷键。");
             assert_eq!(duplicate.validate(), conflict);
             assert_eq!(opposite_side_chords.validate(), conflict);
             assert!(!valid(&chord(9, &[left, right])));
@@ -467,7 +504,7 @@ mod tests {
         ];
 
         for (code, value, last) in [
-            (3, 1, Some(3)),
+            (5, 1, Some(5)),
             (4, 0, None),
             (4, 1, Some(4)),
             (4, 1, None),
@@ -511,6 +548,59 @@ mod tests {
             &events.borrow()[2..],
             &[(61, true, modifier_flag(61).unwrap()), (61, false, 0)]
         );
+    }
+
+    #[test]
+    fn return_can_be_assigned_to_each_button_and_stop_uses_its_own_mapping() {
+        for code in [RECORD, MARK, STOP] {
+            let mut config = VoiceShortcuts {
+                stop: chord(122, &[]),
+                ..VoiceShortcuts::default()
+            };
+            match code {
+                RECORD => config.toggle = chord(36, &[]),
+                MARK => config.hold = chord(36, &[]),
+                STOP => config.stop = chord(36, &[]),
+                _ => unreachable!(),
+            }
+            assert!(config.validate().is_ok());
+            let settings = config.settings();
+            let events = RefCell::new(Vec::new());
+            let mut mapping = Mapping::new(|key, pressed, flags| {
+                events.borrow_mut().push((key, pressed, flags));
+                true
+            });
+            for value in [1, 1, 2, 0, 0, 1, 0] {
+                mapping
+                    .event(code, value, &settings.shortcuts, || true)
+                    .unwrap();
+            }
+            assert_eq!(
+                &*events.borrow(),
+                &[(36, true, 0), (36, false, 0), (36, true, 0), (36, false, 0)]
+            );
+
+            if code != STOP {
+                events.borrow_mut().clear();
+                mapping
+                    .event(STOP, 1, &settings.shortcuts, || true)
+                    .unwrap();
+                assert_eq!(&*events.borrow(), &[(122, true, 0), (122, false, 0)]);
+            }
+        }
+    }
+
+    #[test]
+    fn stop_rejects_shortcut_conflicts_with_either_existing_button() {
+        let defaults = VoiceShortcuts::default();
+        for stop in [defaults.toggle, defaults.hold] {
+            assert!(VoiceShortcuts {
+                stop,
+                ..VoiceShortcuts::default()
+            }
+            .validate()
+            .is_err());
+        }
     }
 
     #[test]
@@ -558,6 +648,7 @@ mod tests {
         let settings = VoiceShortcuts {
             toggle: chord(9, &[62, 55]),
             hold: chord(4, &[62]),
+            ..VoiceShortcuts::default()
         }
         .settings();
         mapping.event(2, 1, &settings.shortcuts, || true).unwrap();

@@ -99,7 +99,7 @@ struct Shortcut: Codable, Hashable, Sendable {
 }
 struct SetVoiceShortcuts: Encodable, Sendable {
     let action = "setVoiceShortcuts"
-    let toggle, hold: Shortcut
+    let toggle, hold, stop: Shortcut
 }
 struct KeySettings: Codable, Hashable, Sendable {
     var bindings: [String: String]

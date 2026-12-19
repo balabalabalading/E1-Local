@@ -3,18 +3,21 @@ import Carbon.HIToolbox
 enum VoiceShortcutAction: String, Identifiable {
     case toggle = "4"
     case hold = "2"
+    case stop = "3"
 
     var id: Self { self }
     var button: String {
         switch self {
         case .toggle: "录音与暂停键"
         case .hold: "MARK 键"
+        case .stop: "STOP 键"
         }
     }
     var instruction: String {
         switch self {
-        case .toggle: "持续说话，按一次开始，再按一次结束"
-        case .hold: "按住说话，松开结束"
+        case .toggle: "按一次发送快捷键"
+        case .hold: "按住发送，松开释放"
+        case .stop: "按一次发送快捷键"
         }
     }
 }
@@ -22,37 +25,46 @@ enum VoiceShortcutAction: String, Identifiable {
 struct VoiceShortcutMappings: Equatable {
     let toggle: Shortcut
     let hold: Shortcut
+    let stop: Shortcut
 
     static let defaults = Self(
         toggle: Shortcut(key: UInt16(kVK_ANSI_V), modifiers: [UInt16(kVK_RightControl), UInt16(kVK_Command)]),
-        hold: Shortcut(key: VoiceShortcutKeys.fn.code, modifiers: [])
+        hold: Shortcut(key: VoiceShortcutKeys.fn.code, modifiers: []),
+        stop: Shortcut(key: VoiceShortcutKeys.returnKey.code, modifiers: [])
     )
 
-    init(toggle: Shortcut, hold: Shortcut) {
+    init(toggle: Shortcut, hold: Shortcut, stop: Shortcut) {
         self.toggle = toggle
         self.hold = hold
+        self.stop = stop
     }
 
     init(shortcuts: [String: Shortcut]) {
         self.init(toggle: shortcuts[VoiceShortcutAction.toggle.rawValue] ?? Self.defaults.toggle,
-                  hold: shortcuts[VoiceShortcutAction.hold.rawValue] ?? Self.defaults.hold)
+                  hold: shortcuts[VoiceShortcutAction.hold.rawValue] ?? Self.defaults.hold,
+                  stop: shortcuts[VoiceShortcutAction.stop.rawValue] ?? Self.defaults.stop)
     }
 
     subscript(_ action: VoiceShortcutAction) -> Shortcut {
         switch action {
         case .toggle: toggle
         case .hold: hold
+        case .stop: stop
         }
     }
 
     func replacing(_ action: VoiceShortcutAction, with shortcut: Shortcut) -> Self {
         switch action {
-        case .toggle: Self(toggle: shortcut, hold: hold)
-        case .hold: Self(toggle: toggle, hold: shortcut)
+        case .toggle: Self(toggle: shortcut, hold: hold, stop: stop)
+        case .hold: Self(toggle: toggle, hold: shortcut, stop: stop)
+        case .stop: Self(toggle: toggle, hold: hold, stop: shortcut)
         }
     }
 
-    var conflicts: Bool { toggle.conflictsWithVoiceShortcut(hold) }
+    var conflicts: Bool {
+        toggle.conflictsWithVoiceShortcut(hold) || toggle.conflictsWithVoiceShortcut(stop)
+            || hold.conflictsWithVoiceShortcut(stop)
+    }
 }
 
 enum VoiceModifier: String, CaseIterable {
@@ -93,11 +105,12 @@ struct VoiceShortcutKey {
 
 enum VoiceShortcutKeys {
     static let fn = VoiceShortcutKey(kVK_Function, "Fn（地球键）")
+    static let returnKey = VoiceShortcutKey(kVK_Return, "回车")
     static let functions = [
         kVK_F1, kVK_F2, kVK_F3, kVK_F4, kVK_F5, kVK_F6,
         kVK_F7, kVK_F8, kVK_F9, kVK_F10, kVK_F11, kVK_F12
     ].enumerated().map { VoiceShortcutKey($0.element, "F\($0.offset + 1)") }
-    static let singles = [fn] + modifierKeys + functions
+    static let singles = [fn, returnKey] + modifierKeys + functions
     static let main = zip(
         [kVK_ANSI_A, kVK_ANSI_B, kVK_ANSI_C, kVK_ANSI_D, kVK_ANSI_E, kVK_ANSI_F, kVK_ANSI_G,
          kVK_ANSI_H, kVK_ANSI_I, kVK_ANSI_J, kVK_ANSI_K, kVK_ANSI_L, kVK_ANSI_M, kVK_ANSI_N,
@@ -110,7 +123,7 @@ enum VoiceShortcutKeys {
     static let modifierKeys = VoiceModifier.allCases.flatMap { modifier in
         VoiceModifier.Side.allCases.map { modifier.key($0) }
     }
-    static let labels = Dictionary(uniqueKeysWithValues: (modifierKeys + [fn] + main).map { ($0.code, $0.title) })
+    static let labels = Dictionary(uniqueKeysWithValues: (modifierKeys + [fn, returnKey] + main).map { ($0.code, $0.title) })
     static let modifierGroups = Dictionary(uniqueKeysWithValues: VoiceModifier.allCases.flatMap { modifier in
         VoiceModifier.Side.allCases.map { (modifier.key($0).code, modifier) }
     })
