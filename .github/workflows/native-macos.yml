@@ -21,9 +21,15 @@ concurrency:
 jobs:
   arm64:
     name: Native app, offline fixtures and distribution materials
-    runs-on: macos-26
+    # Swift 6.3.3 on macos-26 crashes during IR generation for the SwiftUI tests.
+    runs-on: xcode-27
     timeout-minutes: 40
     steps:
+      - name: Verify Xcode and Swift toolchain
+        run: |
+          xcodebuild -version
+          xcrun --find swiftc
+          xcrun swiftc --version
       - uses: actions/checkout@v7
         with:
           persist-credentials: false
@@ -37,10 +43,10 @@ jobs:
           echo 'RUSTUP_TOOLCHAIN=1.95.0' >> "$GITHUB_ENV"
           echo "CARGO_TARGET_DIR=$RUNNER_TEMP/e1-target" >> "$GITHUB_ENV"
           echo "E1_PYTHON=$(command -v python3)" >> "$GITHUB_ENV"
-      - name: Runtime, device protocol and local lifecycle tests
-        run: desktop/macos/test-runtime.sh
       - name: Native models and offscreen SwiftUI fixtures
         run: desktop/macos/test.sh --render
+      - name: Runtime, device protocol and local lifecycle tests
+        run: desktop/macos/test-runtime.sh --ci
       - name: Ad hoc build and package contents
         run: |
           desktop/macos/build.sh

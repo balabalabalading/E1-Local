@@ -19,7 +19,13 @@ desktop/macos/build.sh
 E1_TEST_APP="$PWD/desktop/macos/target/release/E1 Local.app" python3.11 desktop/macos/Tests/test_release.py
 ```
 
-测试使用合成数据和本机回环连接。可选 `--build-hardware` 会额外生成手动调用的硬件测试工具。CI 不使用真实录音笔、辅助功能授权、发行身份或公证凭据。
+### CI 和本地验收范围
+
+PR 在一台 Mac 上先编译并渲染合成界面，再检查离线协议、状态转换、文件完整性和本机回环通信，最后验证普通构建、临时签名、发行内容和源码导出。CI 使用 `desktop/macos/test-runtime.sh --ci`，覆盖断点续传、取消、身份错误和零时限等功能。
+
+提交前在本地必跑不带参数的 `desktop/macos/test-runtime.sh`。它在 CI 范围之外还运行 `local_timing` 组，验证传输模块和任务管理模块各自的五次探测恢复，以及离线重连截止和迟到响应。这四项比较真实休眠与毫秒级时限，云端机器的调度延迟会影响结果。单独复查时，在 `desktop/transfer` 和 `desktop/runtime` 分别执行 `cargo test --locked local_timing::`。
+
+真实录音笔、蓝牙与 Wi-Fi 切换、微信输入法和辅助功能授权需要在本地验收。首帧延迟、音频质量、休眠恢复和长时间负载也应在目标设备上测量。可选 `--build-hardware` 仅生成手动调用的硬件测试工具。CI 不使用发行身份或公证凭据。
 
 ## 设备和数据
 
