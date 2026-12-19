@@ -10,6 +10,10 @@ for crate in shared/tls shared/pairing shared/voice desktop/core desktop/audio d
   if [[ ( "$crate" == desktop/transfer || "$crate" == desktop/runtime ) && "${1:-}" == --ci ]]; then
     # The default local run includes all real-clock recovery tests.
     cargo test --locked --manifest-path "$crate/Cargo.toml" -- --skip local_timing::
+  elif [[ "$crate" == device/e1_wifi_agent && "${1:-}" == --ci ]]; then
+    # Run process and file-lock fixtures in isolation on the hosted runner.
+    # Tests still spawn their own concurrent workers.
+    cargo test --locked --manifest-path "$crate/Cargo.toml" -- --test-threads=1
   else
     cargo test --locked --manifest-path "$crate/Cargo.toml"
   fi
