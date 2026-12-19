@@ -21,9 +21,15 @@ concurrency:
 jobs:
   arm64:
     name: Native app, offline fixtures and distribution materials
-    runs-on: macos-26
+    # Swift 6.3.3 on macos-26 crashes during IR generation for the SwiftUI tests.
+    runs-on: xcode-27
     timeout-minutes: 40
     steps:
+      - name: Verify Xcode and Swift toolchain
+        run: |
+          xcodebuild -version
+          xcrun --find swiftc
+          xcrun swiftc --version
       - uses: actions/checkout@v7
         with:
           persist-credentials: false
