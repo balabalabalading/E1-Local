@@ -671,7 +671,7 @@ import CryptoKit
             }
             let bounds = host.bounds
             precondition(bounds.width > 0 && bounds.height > 0 && bounds.height < 1200)
-            if ["menu", "voice", "onboarding", "menu-reconnect"].contains(name) {
+            if ["menu", "voice", "onboarding", "menu-reconnect", "menu-clock"].contains(name) {
                 precondition(bounds.width == HostLayout.menuWidth)
             }
             if name.hasPrefix("guide-") { precondition(bounds.size == HostLayout.guide) }
@@ -719,6 +719,48 @@ import CryptoKit
             try output(MenuPanel(model: m).background(Color(nsColor: .windowBackgroundColor)), name, dark: live)
         }
         preferences.removeObject(forKey: "residentInput")
+        let clockIndex = URL.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: clockIndex) }
+        var clockBook = SyncBook()
+        clockBook.clockSetupID = "sample"
+        try clockBook.save(to: clockIndex)
+        let clock = Companion(defaults: preferences, index: clockIndex, watcher: FixtureInput())
+        let base = try fixture(live: false)
+        let warning = try JSONDecoder().decode(Connection.self, from: Data(#"""
+        {"state":"connected","message":"","recordings":{"items":[],"battery":83,"availableBytes":12500000000},
+         "clockMessage":"E1 时间偏快，与 Mac 相差超过 24 小时。\n已跳过自动校时，录音前请核对时间。","clockOutOfRange":true}
+        """#.utf8))
+        func warned(_ pair: String) -> Snapshot {
+            Snapshot(pairing: Pairing(state: "ready", message: "", setupID: pair), connection: warning,
+                     preference: base.preference, bluetoothReady: true, busy: false,
+                     link: base.link, fileLink: base.fileLink, micLink: nil, archive: base.archive,
+                     microphone: base.microphone, keys: base.keys, usb: base.usb)
+        }
+        let sample = warned("sample")
+        clock.consume(sample)
+        precondition(clock.autoClock && clock.clockWarning == warning.clockMessage)
+        clock.consume(base)
+        precondition(clock.clockWarning == nil)
+        clock.consume(sample)
+        clock.consume(try fixture(live: false, paired: false))
+        precondition(!clock.connected && clock.clockWarning == nil)
+        clock.consume(warned("other"))
+        guard !clock.autoClock, clock.clockWarning == nil, clock.clockMessage == nil else {
+            print("Clock warning carried across devices")
+            exit(57)
+        }
+        clock.consume(sample)
+        precondition(clock.clockWarning != nil)
+        let withWarning = NSHostingView(rootView: MenuPanel(model: clock)).fittingSize
+        try output(MenuPanel(model: clock).background(Color(nsColor: .windowBackgroundColor)), "menu-clock")
+        clock.setAutoClock(false)
+        clock.consume(sample)
+        precondition(clock.clockWarning == nil && clock.clockMessage == nil)
+        let withoutWarning = NSHostingView(rootView: MenuPanel(model: clock)).fittingSize
+        guard withWarning.height > withoutWarning.height else {
+            print("Clock range warning missing from the connected menu", withWarning, withoutWarning)
+            exit(56)
+        }
         let model = host()
         model.consume(try fixture(live: false))
         for page in GuidePage.allCases {

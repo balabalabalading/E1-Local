@@ -76,6 +76,14 @@ struct MenuPanel: View {
                 }
                 .font(Theme.caption)
             }
+            if let warning = model.clockWarning {
+                HStack(alignment: .firstTextBaseline, spacing: 5) {
+                    Image(systemName: "exclamationmark.triangle.fill")
+                        .foregroundStyle(.orange).accessibilityHidden(true)
+                    Text(warning).fixedSize(horizontal: false, vertical: true)
+                }
+                .font(Theme.caption)
+            }
             if !model.connected, let reason = model.failure {
                 HelpText(reason)
                 Button("检查设备…") { model.openSettings(.device) }.buttonStyle(.link)

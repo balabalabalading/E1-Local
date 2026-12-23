@@ -13,8 +13,9 @@ An authenticated list can report free bytes on the mounted recording volume.
 The persistent TLS service accepts a bounded, opt-in system clock correction
 when audio is idle. The same service process can undo its last correction
 for up to 30 minutes. It does not modify the RTC, time zone or existing files.
-This candidate passed host fixtures and two matching cross-builds. Installation
-on an E1 and real clock adjustment still require separate device validation.
+This candidate passed host fixtures and two matching cross-builds. USB update,
+startup after reboot and restoration of the previous TLS service were verified
+on an E1. An in-range clock adjustment and undo still need device validation.
 
 SHA-256: `4af9ed56a3af3e4640feba59665902678888176f0ecfc8a06f6bc43b8ec48244`
 

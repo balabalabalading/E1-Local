@@ -44,6 +44,7 @@ struct Connection: Decodable, Sendable {
     let state, message: String
     let recordings: Listing?
     var clockMessage: String? = nil
+    var clockOutOfRange: Bool? = nil
 }
 struct Pairing: Decodable, Sendable {
     let state, message: String

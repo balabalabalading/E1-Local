@@ -51,6 +51,7 @@ final class Companion {
     private(set) var battery: Int?
     private(set) var availableBytes: UInt64?
     private(set) var clockMessage: String?
+    private var clockOutOfRange = false
     private(set) var clockUndo: UInt64?
     private(set) var dropMessage: String?
     private(set) var delivering = false
@@ -127,6 +128,9 @@ final class Companion {
     }
     var autoSync: Bool { location != nil && book.automatic == location }
     var autoClock: Bool { location != nil && book.clockSetupID == location?.pair }
+    var clockWarning: String? {
+        connected && autoClock && clockOutOfRange ? clockMessage : nil
+    }
     var clockRequest: ClockRequest? {
         guard autoClock, let location else { return nil }
         return ClockRequest(setupID: location.pair)
@@ -278,7 +282,9 @@ final class Companion {
                 battery = list.battery.flatMap { (0...100).contains($0) ? $0 : nil }
                 availableBytes = list.availableBytes.flatMap { $0 <= (1 << 50) ? $0 : nil }
                 clockUndo = list.clockUndo
-                if let text = connection.clockMessage { clockMessage = text }
+                clockOutOfRange = connection.clockOutOfRange == true
+                // An undo also reports its result after automatic correction is off.
+                clockMessage = clockOutOfRange && !autoClock ? nil : connection.clockMessage
                 lastUpdate = Date()
                 rebuild()
             } else { clearTelemetry() }
@@ -318,6 +324,7 @@ final class Companion {
         battery = nil
         availableBytes = nil
         clockMessage = nil
+        clockOutOfRange = false
         clockUndo = nil
     }
 
@@ -636,6 +643,7 @@ final class Companion {
         next.clockSetupID = enabled ? location.pair : nil
         guard persist(next) else { return }
         clockMessage = nil
+        clockOutOfRange = false
         if enabled { refresh(clock: clockRequest) }
     }
 

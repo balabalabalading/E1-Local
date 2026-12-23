@@ -85,8 +85,24 @@ pub struct ConnectionSnapshot {
     pub state: &'static str,
     pub message: String,
     pub recordings: Option<RecordingList>,
-    #[serde(rename = "clockMessage", skip_serializing_if = "Option::is_none")]
-    pub clock_message: Option<&'static str>,
+    #[serde(flatten)]
+    pub clock: Option<ClockFeedback>,
+}
+
+#[derive(Debug, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ClockFeedback {
+    pub clock_message: &'static str,
+    pub clock_out_of_range: bool,
+}
+
+impl ClockFeedback {
+    fn status(clock_message: &'static str) -> Self {
+        Self {
+            clock_message,
+            clock_out_of_range: false,
+        }
+    }
 }
 
 #[derive(Deserialize)]
@@ -104,22 +120,31 @@ impl ClockRequest {
         remote: Option<u64>,
         receipt: Option<u64>,
         now: u64,
-    ) -> Result<(u64, u64), &'static str> {
+    ) -> Result<(u64, u64), ClockFeedback> {
         if setup.is_empty() || setup != self.setup_id {
-            return Err("配对已变化，未校时。");
+            return Err(ClockFeedback::status("配对已变化，未校时。"));
         }
-        let observed = remote.ok_or("当前设备服务不支持校时，可通过 USB 检查更新。")?;
+        let observed = remote.ok_or(ClockFeedback::status(
+            "当前设备服务不支持校时，可通过 USB 检查更新。",
+        ))?;
         if let Some(id) = self.undo {
             return if Some(id) == receipt {
                 Ok((observed, id))
             } else {
-                Err("上次校时已无法撤销。")
+                Err(ClockFeedback::status("上次校时已无法撤销。"))
             };
         }
         match observed.abs_diff(now) {
-            0..=4 => Err("E1 与 Mac 时间一致，无需调整。"),
+            0..=4 => Err(ClockFeedback::status("E1 与 Mac 时间一致，无需调整。")),
             5..=86400 => Ok((observed, now)),
-            _ => Err("时差超过一天，未自动调整。请先核对两台设备的时间。"),
+            _ => Err(ClockFeedback {
+                clock_out_of_range: true,
+                clock_message: if observed > now {
+                    "E1 时间偏快，与 Mac 相差超过 24 小时。\n已跳过自动校时，录音前请核对时间。"
+                } else {
+                    "E1 时间偏慢，与 Mac 相差超过 24 小时。\n已跳过自动校时，录音前请核对时间。"
+                },
+            }),
         }
     }
 
@@ -130,11 +155,11 @@ impl ClockRequest {
         client: &Client,
         list: &mut RecordingList,
         cancelled: &dyn Fn() -> bool,
-    ) -> &'static str {
+    ) -> ClockFeedback {
         use std::time::{Instant, SystemTime, UNIX_EPOCH};
         let started = Instant::now();
         let Ok(now) = SystemTime::now().duration_since(UNIX_EPOCH) else {
-            return "Mac 时间无效，未校时。";
+            return ClockFeedback::status("Mac 时间无效，未校时。");
         };
         let (observed, target) = match self.target(
             setup,
@@ -151,7 +176,7 @@ impl ClockRequest {
                 && load_pairing(path).is_ok_and(|p| p.tls.is_some() && p.setup_id() == setup)
                 && started.elapsed() < Duration::from_secs(2)
         });
-        match result {
+        ClockFeedback::status(match result {
             Ok(()) => {
                 list.clock_undo = (!undo).then_some(target);
                 if undo {
@@ -167,7 +192,7 @@ impl ClockRequest {
                 "本次未调整 E1 时间，请稍后重连。"
             }
             Err(_) => "未能确认校时结果，请刷新并检查 E1 时间。",
-        }
+        })
     }
 }
 
@@ -307,7 +332,7 @@ pub fn failed(message: &str) -> ConnectionSnapshot {
         state: "failed",
         message: message.to_owned(),
         recordings: None,
-        clock_message: None,
+        clock: None,
     }
 }
 
@@ -339,7 +364,7 @@ fn list_snapshot(client: &Client) -> ConnectionSnapshot {
             state: "connected",
             message: format!("已验证 E1 身份，读取 {} 条录音。", list.count),
             recordings: Some(list),
-            clock_message: None,
+            clock: None,
         },
         Err(error) => core_failure(error),
     }
@@ -368,9 +393,9 @@ fn refresh_from_path(
             let mut snapshot = list_snapshot(&client);
             if let (Some(action), Some(list)) = (clock, &mut snapshot.recordings) {
                 if !cancelled() {
-                    snapshot.clock_message = Some(match setup.as_deref() {
+                    snapshot.clock = Some(match setup.as_deref() {
                         Some(id) => action.apply(path, id, &client, list, cancelled),
-                        None => "当前连接不支持安全校时。",
+                        None => ClockFeedback::status("当前连接不支持安全校时。"),
                     });
                 }
             }
