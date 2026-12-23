@@ -256,7 +256,9 @@ final class Companion {
             rebuild()
         }
         if let connection = next.connection {
-            connected = !suspended && paired && connection.state == "connected" && connection.recordings != nil
+            connected = connection.state == "connected" && connection.recordings != nil
+            // A pending list can finish after sleep or unpairing.
+            if suspended || !paired { connected = false }
             failure = connected ? nil : connection.message
             nextCheck = Date().addingTimeInterval(connected ? 60 : 90)
             if connected, let list = connection.recordings {
@@ -1001,9 +1003,9 @@ final class Companion {
         updateIcon()
         // The gate rejects new work while USB commits, key releases and audio
         // drains finish. Do not terminate a service update halfway through.
-        await deletionTask?.value
         deliveryTask?.cancel()
         await deliveryTask?.value
+        await deletionTask?.value
         var latest = try? await Native.call(Command("shutdown"))
         while latest?.busy == true || latest?.microphone.active == true || latest?.usb.active == true {
             try? await Task.sleep(for: .milliseconds(120))

@@ -16,14 +16,13 @@ import CryptoKit
     }
 
     static func fixture(live: Bool, paired: Bool = true, trusted: Bool = true, listening: Bool = false, blocked: Bool = false, list: Bool = true, warm: Bool = false, channel: Bool = true, lastKey: Int? = nil,
-                        settings: KeySettings = .weType, plannedUSB: Bool = false, stopping: Bool = false,
-                        archive: [String: Any] = [:], setupID: String = "sample", telemetry: Bool = true) throws -> Snapshot {
+                        settings: KeySettings = .weType, plannedUSB: Bool = false, stopping: Bool = false) throws -> Snapshot {
         // Start with the ABI's real response, replace every user-facing field
         // that could contain private details with deterministic examples.
         let raw = #"{"action":"status"}"#.withCString { e1_call($0) }!
         defer { e1_free(raw) }
         var dict = try JSONSerialization.jsonObject(with: Data(bytes: raw, count: strlen(raw))) as! [String: Any]
-        dict["pairing"] = paired ? ["state":"ready", "message":"设备就绪", "setup_id":setupID] : ["state":"missing", "message":"尚未配对"]
+        dict["pairing"] = paired ? ["state":"ready", "message":"设备就绪", "setup_id":"sample"] : ["state":"missing", "message":"尚未配对"]
         dict["busy"] = live || listening
         dict["bluetoothReady"] = paired
         dict["preference"] = "auto"
@@ -41,9 +40,9 @@ import CryptoKit
                       sizeBytes: 0, completed: true, local: false, selectable: false)
         ]
         if paired && list {
-            var list: [String: Any] = ["items":try JSONSerialization.jsonObject(with: JSONEncoder().encode(entries))]
-            if telemetry { list["battery"] = 83; list["availableBytes"] = 12_500_000_000 }
-            dict["connection"] = ["state":"connected", "message":"已验证", "recordings":list]
+            dict["connection"] = ["state":"connected", "message":"已验证",
+                                  "recordings":["items":try JSONSerialization.jsonObject(with: JSONEncoder().encode(entries)),
+                                                "battery":83, "availableBytes":12_500_000_000]]
         }
         var mic = dict["microphone"] as! [String: Any]
         mic["outputs"] = [["name":"BlackHole 2ch", "id":"test-only", "format":"48000 Hz · 2 声道 · f32", "supported":true]]
@@ -90,7 +89,6 @@ import CryptoKit
                            "completedCount": 0, "totalCount": 0, "attempt": 0,
                            "directory": "/Music/E1", "message": "", "currentFilename": "", "state": "idle",
                            "copied": 0, "total": 0, "files": []] as [String: Any]
-        dict["archive"] = (dict["archive"] as! [String: Any]).merging(archive) { _, new in new }
         return try JSONDecoder().decode(Snapshot.self, from: JSONSerialization.data(withJSONObject: dict))
     }
 
@@ -112,17 +110,27 @@ import CryptoKit
         let bytes = Data(repeating: 0x51, count: 424500)
         try bytes.write(to: source)
         let digest = SHA256.hash(data: bytes).map { String(format: "%02x", $0) }.joined()
-        let file: [String: Any] = ["id": 3, "path": source.path, "sha256": digest, "imported": true]
-        var archive: [String: Any] = ["directory": root.path, "files": [file], "runId": 1, "state": "complete", "preview": true]
-        model.consume(try fixture(live: false, archive: archive))
+        let base = try fixture(live: false)
+        let file = FinishedFile(id: 3, path: source.path, sha256: digest, imported: true)
+        func sample(run: UInt64, preview: Bool, pair: String = "sample") -> Snapshot {
+            let archive = Archive(runId: run, active: false, preview: preview, canRetry: false,
+                                  completedCount: 1, totalCount: 1, attempt: 1, directory: root.path,
+                                  message: "", currentFilename: "", state: "complete", copied: 0, total: 0, files: [file])
+            let original = base.connection!.recordings!
+            let list = pair == scope.pair ? original : Listing(items: original.items, battery: nil, trashSupported: nil)
+            return Snapshot(pairing: Pairing(state: "ready", message: "", setupID: pair),
+                            connection: Connection(state: "connected", message: "", recordings: list),
+                            preference: base.preference, bluetoothReady: base.bluetoothReady, busy: false,
+                            link: base.link, fileLink: base.fileLink, micLink: nil, archive: archive,
+                            microphone: base.microphone, keys: base.keys, usb: base.usb)
+        }
+        model.consume(sample(run: 1, preview: true))
         precondition(model.clockRequest?.setupID == scope.pair && model.dropFolder != nil)
         precondition(model.connected && model.refreshCommand().clock?.setupID == scope.pair,
                      "Reauthentication after a silent disconnect must recheck clock consent")
         precondition(model.deliveryTask == nil && !manager.fileExists(atPath: target.path))
-        archive["preview"] = false
-        archive["runId"] = 2
         try Data([0x20]).write(to: target)
-        model.consume(try fixture(live: false, archive: archive))
+        model.consume(sample(run: 2, preview: false))
         await model.deliveryTask?.value
         precondition(model.canRetryDrop && model.saved[3] != nil && model.result != nil)
         try manager.removeItem(at: target)
@@ -130,7 +138,7 @@ import CryptoKit
         await model.deliveryTask?.value
         let received = try Data(contentsOf: target)
         precondition(received == bytes && !model.canRetryDrop)
-        model.consume(try fixture(live: false, archive: archive, setupID: "other", telemetry: false))
+        model.consume(sample(run: 2, preview: false, pair: "other"))
         precondition(model.battery == nil && model.storageDetail == nil)
         precondition(model.clockRequest == nil && model.dropFolder == nil)
         precondition(model.refreshCommand().clock == nil)
