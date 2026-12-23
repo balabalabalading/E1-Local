@@ -2,9 +2,16 @@ use super::*;
 
 #[cfg(unix)]
 fn capture_fixture(name: &str) -> PathBuf {
-    Path::new(env!("CARGO_MANIFEST_DIR"))
+    let path = Path::new(env!("CARGO_MANIFEST_DIR"))
         .join("tests/fixtures")
-        .join(name)
+        .join(name);
+    // Keep first-launch checks outside the real 800 ms first-sample deadline.
+    // The intentionally stalled capture must still exercise that deadline.
+    if matches!(name, "pcm.sh" | "pcm-open.sh" | "silence.sh") {
+        let check = Command::new(&path).arg("--fixture-check").output().unwrap();
+        assert!(check.status.success() && check.stdout.is_empty(), "{name}");
+    }
+    path
 }
 
 fn args(extra: &[&str]) -> Vec<String> {
