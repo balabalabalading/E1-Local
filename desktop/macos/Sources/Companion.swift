@@ -49,6 +49,13 @@ final class Companion {
     private(set) var saved: [UInt64: FinishedFile] = [:]
     private(set) var lastUpdate: Date?
     private(set) var battery: Int?
+    private(set) var availableBytes: UInt64?
+    private(set) var clockMessage: String?
+    private(set) var clockUndo: UInt64?
+    private(set) var dropMessage: String?
+    private(set) var delivering = false
+    private var undelivered: [FinishedFile] = []
+    @ObservationIgnored private(set) var deliveryTask: Task<Void, Never>?
     private(set) var connected = false
     private(set) var failure: String?
     private(set) var action = ""
@@ -114,9 +121,23 @@ final class Companion {
         return Destination(pair: pair, directory: state.archive.directory)
     }
     var autoSync: Bool { location != nil && book.automatic == location }
+    var autoClock: Bool { location != nil && book.clockSetupID == location?.pair }
+    var clockRequest: ClockRequest? {
+        guard autoClock, let location else { return nil }
+        return ClockRequest(setupID: location.pair)
+    }
+    var storageDetail: String? {
+        guard connected, let bytes = availableBytes else { return nil }
+        return bytes == 0 ? "0 B" : ByteCountFormatter.string(fromByteCount: Int64(clamping: bytes), countStyle: .file)
+    }
+    var dropFolder: RecordingDrop? {
+        guard let drop = book.recordingDrop, drop.source == location else { return nil }
+        return drop
+    }
+    var canRetryDrop: Bool { !undelivered.isEmpty && dropFolder != nil }
     var working: Bool {
         guard let state else { return true }
-        return !action.isEmpty || suspended || exiting || deleting || state.usb.active || transferring || live
+        return !action.isEmpty || suspended || exiting || deleting || delivering || state.usb.active || transferring || live
             || (state.busy && !mapping)
     }
     var mapping: Bool { state?.keys.active == true }
@@ -148,6 +169,7 @@ final class Companion {
         }
         if state?.usb.active == true { return "正在检查设备" }
         if deleting { return "正在核对录音" }
+        if delivering { return "正在投递录音" }
         if transferring { return state?.archive.preview == true ? "准备试听" : "同步中" }
         if keysWaiting { return mapping ? "按键连接中" : "按键未接管" }
         if state?.keys.listening == true || (followEnabled && watchAvailable && connected) { return "输入待命" }
@@ -219,6 +241,9 @@ final class Companion {
         let before = state
         state = next
         if before?.pairing.setupID != next.pairing.setupID || before?.archive.directory != next.archive.directory {
+            deliveryTask?.cancel()
+            undelivered = []
+            dropMessage = nil
             if before?.pairing.setupID != next.pairing.setupID {
                 clearConnection()
                 stopPreview()
@@ -231,10 +256,10 @@ final class Companion {
             rebuild()
         }
         if let connection = next.connection {
-            connected = connection.state == "connected" && connection.recordings != nil
+            connected = !suspended && paired && connection.state == "connected" && connection.recordings != nil
             failure = connected ? nil : connection.message
             nextCheck = Date().addingTimeInterval(connected ? 60 : 90)
-            if let list = connection.recordings {
+            if connected, let list = connection.recordings {
                 // A second, explicitly requested sync can have committed files.
                 if indexReadable, let stored = try? SyncBook.load(from: index) { book = stored }
                 recordings = list.items.sorted { $0.id > $1.id }
@@ -243,9 +268,12 @@ final class Companion {
                     if nextBook.rememberArchived(recordings, at: location) { persist(nextBook) }
                 }
                 battery = list.battery.flatMap { (0...100).contains($0) ? $0 : nil }
+                availableBytes = list.availableBytes.flatMap { $0 <= (1 << 50) ? $0 : nil }
+                clockUndo = list.clockUndo
+                if let text = connection.clockMessage { clockMessage = text }
                 lastUpdate = Date()
                 rebuild()
-            } else { battery = nil }
+            } else { clearTelemetry() }
         }
         if !next.keys.active { releasingKeys = false }
         if keysEnabled { keyRecovery.observe(previous: before, next: next, now: Date()) }
@@ -274,8 +302,15 @@ final class Companion {
         failure = nil
         recordings = []
         libraryRecordings = []
-        battery = nil
+        clearTelemetry()
         saved = [:]
+    }
+
+    private func clearTelemetry() {
+        battery = nil
+        availableBytes = nil
+        clockMessage = nil
+        clockUndo = nil
     }
 
     private func rebuild() {
@@ -291,9 +326,16 @@ final class Companion {
         saved = next
     }
 
-    func refresh(automatic: Bool = false) {
+    func refreshCommand(clock: ClockRequest? = nil) -> Command {
+        var command = Command("refresh")
+        // LIST reauthenticates even when no failed poll exposed a disconnect.
+        command.clock = clock ?? clockRequest
+        return command
+    }
+
+    func refresh(automatic: Bool = false, clock: ClockRequest? = nil) {
         guard paired, !working else { return }
-        issue(Command("refresh")) { [weak self] state in
+        issue(refreshCommand(clock: clock)) { [weak self] state in
             guard let self, let location = self.location, state.connection?.recordings != nil else { return }
             if automatic && self.autoSync {
                 let ids = self.book.pending(self.recordings, at: location, automatic: true)
@@ -307,6 +349,7 @@ final class Companion {
         issue(Command("link", preference: route)) { [weak self] _ in
             self?.defaults.set(route.rawValue, forKey: "route")
             self?.connected = false
+            self?.clearTelemetry()
             self?.failure = nil
             self?.refresh()
         }
@@ -578,6 +621,79 @@ final class Companion {
         schedule()
     }
 
+    func setAutoClock(_ enabled: Bool) {
+        guard !working, let location else { return }
+        var next = book
+        next.clockSetupID = enabled ? location.pair : nil
+        guard persist(next) else { return }
+        clockMessage = nil
+        if enabled { refresh(clock: clockRequest) }
+    }
+
+    func undoClock() {
+        guard !working, connected, let location, let clockUndo else { return }
+        setAutoClock(false)
+        guard !autoClock else { return }
+        refresh(clock: ClockRequest(setupID: location.pair, undo: clockUndo))
+    }
+
+    func chooseDrop() {
+        guard !working, let source = location else { return }
+        let panel = NSOpenPanel()
+        panel.canChooseDirectories = true
+        panel.canChooseFiles = false
+        panel.canCreateDirectories = true
+        panel.allowsMultipleSelection = false
+        panel.message = "新同步的录音将额外复制到所选文件夹。请确认其中的应用可以读取录音。"
+        panel.prompt = "启用投递"
+        guard panel.runModal() == .OK, let folder = panel.url, !working, location == source else { return }
+        do {
+            var next = book
+            next.recordingDrop = try RecordingDrop(source: source, folder: folder)
+            if persist(next) {
+                dropMessage = undelivered.isEmpty ? nil : "点「重试投递」可将本次会话尚未送出的录音投递到新目录。"
+            }
+        } catch { dropMessage = error.localizedDescription }
+    }
+
+    func disableDrop() {
+        guard !delivering else { return }
+        var next = book
+        next.recordingDrop = nil
+        if persist(next) { undelivered = []; dropMessage = nil }
+    }
+
+    func retryDrop() {
+        guard !working else { return }
+        deliver(undelivered)
+    }
+
+    private func deliver(_ files: [FinishedFile]) {
+        guard let drop = dropFolder, let location, !files.isEmpty, !delivering else { return }
+        delivering = true
+        dropMessage = "正在投递新录音…"
+        let copy = Task.detached(priority: .utility) { try drop.deliver(files, from: location) }
+        deliveryTask = Task { [self] in
+            defer {
+                delivering = false
+                updateIcon()
+                schedule()
+            }
+            let outcome = await withTaskCancellationHandler { await copy.result } onCancel: { copy.cancel() }
+            guard dropFolder == drop, !exiting else { return }
+            let attempted = Set(files.map(\.path))
+            undelivered.removeAll { attempted.contains($0.path) }
+            switch outcome {
+            case .success:
+                dropMessage = undelivered.isEmpty ? "新录音已投递，同名且内容相同的文件已跳过。"
+                    : "新录音已投递，之前仍有 \(undelivered.count) 条待重试。"
+            case .failure(let error):
+                undelivered += (error as? RecordingDrop.Incomplete)?.pending ?? files
+                dropMessage = "同步副本已保留，\(undelivered.count) 条未投递。" + error.localizedDescription
+            }
+        }
+    }
+
     func chooseFolder() {
         let panel = NSOpenPanel()
         panel.canChooseDirectories = true
@@ -589,7 +705,7 @@ final class Companion {
         guard panel.runModal() == .OK, let url = panel.url, !working else { return }
         let changed = url.path != state?.archive.directory
         issue(Command("folder", path: url.path)) { [weak self] _ in
-            if changed { self?.automatic(false) }
+            if changed { self?.automatic(false); self?.disableDrop() }
         }
     }
 
@@ -644,8 +760,12 @@ final class Companion {
         let urls = next.accept(batch.files, preview: false, source: recordings, at: location)
         next.skipCancelled(skipped, at: location)
         if !batch.files.isEmpty || !skipped.isEmpty {
-            persist(next)
+            let savedIndex = persist(next)
             rebuild()
+            if savedIndex, batch.state != "cancelled", !urls.isEmpty, let drop = dropFolder, drop.source == location {
+                let accepted = Set(urls)
+                deliver(batch.files.filter { $0.imported && accepted.contains($0.url) })
+            }
         }
         if batch.state == "failed" { message = batch.message }
         else if batch.state == "cancelled" {
@@ -833,6 +953,7 @@ final class Companion {
         timer?.cancel()
         stopPreview()
         connected = false
+        clearTelemetry()
         updateIcon()
         // The gate closes before stopping. Wait for any already-dispatched
         // input request before a later wake may open the gate again.
@@ -881,6 +1002,8 @@ final class Companion {
         // The gate rejects new work while USB commits, key releases and audio
         // drains finish. Do not terminate a service update halfway through.
         await deletionTask?.value
+        deliveryTask?.cancel()
+        await deliveryTask?.value
         var latest = try? await Native.call(Command("shutdown"))
         while latest?.busy == true || latest?.microphone.active == true || latest?.usb.active == true {
             try? await Task.sleep(for: .milliseconds(120))

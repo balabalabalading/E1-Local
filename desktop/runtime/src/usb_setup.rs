@@ -12,7 +12,7 @@ use policy::{allowed_with_recovery, Mode};
 
 const TLS_AGENT: &[u8] =
     include_bytes!("../../../device/service/vendor/e1-wifi-agent-tls-linux-aarch64");
-const TLS_HELPER_SHA256: &str = "0b88989134b7337d2563137cca86dcfea325ed581da3b207071a4606474f31ba";
+const TLS_HELPER_SHA256: &str = "4af9ed56a3af3e4640feba59665902678888176f0ecfc8a06f6bc43b8ec48244";
 const MARKER_OWNER: &str = "e1-desktop-usb-operation-v1";
 
 #[derive(Clone, Serialize)]

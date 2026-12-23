@@ -10,7 +10,7 @@ import zipfile
 
 ROOT = Path(__file__).resolve().parents[3]
 AGENT = 'device/service/vendor/e1-wifi-agent-tls-linux-aarch64'
-AGENT_HASH = '0b88989134b7337d2563137cca86dcfea325ed581da3b207071a4606474f31ba'
+AGENT_HASH = '4af9ed56a3af3e4640feba59665902678888176f0ecfc8a06f6bc43b8ec48244'
 VIDEO = 'desktop/macos/Resources/usb-guide.mp4'
 VIDEO_HASH = '28c8cd8414407bf7697f854263322023fbef211287bc9df4317b254e9725f07e'
 BUG_TEMPLATES = {'.github/ISSUE_TEMPLATE/bug_report.yml', '.github/ISSUE_TEMPLATE/bug_report.md'}

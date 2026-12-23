@@ -81,7 +81,9 @@ pub(crate) fn notify_input() {
 #[serde(tag = "action", rename_all = "camelCase", deny_unknown_fields)]
 enum Request {
     Status,
-    Refresh,
+    Refresh {
+        clock: Option<connection::ClockRequest>,
+    },
     Link {
         preference: direct::Preference,
     },
@@ -174,10 +176,12 @@ impl Runtime {
                 self.microphone.disarm();
                 direct::configure(preference);
             }
-            Refresh => {
+            Refresh { clock } => {
                 let _lease = self.archive.operation("connection")?;
                 let gate = self.archive.gate();
-                list = Some(connection::check_saved_connection(&|| gate.closing()));
+                list = Some(connection::refresh_with_clock(clock.as_ref(), &|| {
+                    gate.closing()
+                }));
             }
             Folder { path } => {
                 self.archive.set_directory(path)?;

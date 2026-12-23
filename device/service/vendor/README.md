@@ -2,14 +2,21 @@
 
 `e1-wifi-agent-tls-linux-aarch64` is the stripped static Linux AArch64 musl
 binary built from [the Rust agent](../../e1_wifi_agent) and its locked
-dependencies on 2026-12-13. It supports authenticated Wi-Fi and Bluetooth
+dependencies on 2026-12-23. It supports authenticated Wi-Fi and Bluetooth
 RFCOMM, original-file transfer, live audio and temporary control of the E1 keys.
 This version restarts failed Wi-Fi discovery and supports moving eligible
 recordings into a protected on-device directory after explicit confirmation.
 The latter retains the audio, any waveform and a recovery record on the E1.
 It does not reclaim storage.
 
-SHA-256: `0b88989134b7337d2563137cca86dcfea325ed581da3b207071a4606474f31ba`
+An authenticated list can report free bytes on the mounted recording volume.
+The persistent TLS service accepts a bounded, opt-in system clock correction
+when audio is idle. The same service process can undo its last correction
+for up to 30 minutes. It does not modify the RTC, time zone or existing files.
+This candidate passed host fixtures and two matching cross-builds. Installation
+on an E1 and real clock adjustment still require separate device validation.
+
+SHA-256: `4af9ed56a3af3e4640feba59665902678888176f0ecfc8a06f6bc43b8ec48244`
 
 To build a candidate on macOS, install the Rust target
 `aarch64-unknown-linux-musl`, set `E1_ZIG` to the absolute path of a verified

@@ -1,5 +1,6 @@
 import SwiftUI
 import AVFoundation
+import CryptoKit
 
 @main @MainActor enum HostTests {
     private static let suite = "e1-host-tests-" + UUID().uuidString
@@ -15,13 +16,14 @@ import AVFoundation
     }
 
     static func fixture(live: Bool, paired: Bool = true, trusted: Bool = true, listening: Bool = false, blocked: Bool = false, list: Bool = true, warm: Bool = false, channel: Bool = true, lastKey: Int? = nil,
-                        settings: KeySettings = .weType, plannedUSB: Bool = false, stopping: Bool = false) throws -> Snapshot {
+                        settings: KeySettings = .weType, plannedUSB: Bool = false, stopping: Bool = false,
+                        archive: [String: Any] = [:], setupID: String = "sample", telemetry: Bool = true) throws -> Snapshot {
         // Start with the ABI's real response, replace every user-facing field
         // that could contain private details with deterministic examples.
         let raw = #"{"action":"status"}"#.withCString { e1_call($0) }!
         defer { e1_free(raw) }
         var dict = try JSONSerialization.jsonObject(with: Data(bytes: raw, count: strlen(raw))) as! [String: Any]
-        dict["pairing"] = paired ? ["state":"ready", "message":"设备就绪", "setup_id":"sample"] : ["state":"missing", "message":"尚未配对"]
+        dict["pairing"] = paired ? ["state":"ready", "message":"设备就绪", "setup_id":setupID] : ["state":"missing", "message":"尚未配对"]
         dict["busy"] = live || listening
         dict["bluetoothReady"] = paired
         dict["preference"] = "auto"
@@ -39,8 +41,9 @@ import AVFoundation
                       sizeBytes: 0, completed: true, local: false, selectable: false)
         ]
         if paired && list {
-            dict["connection"] = ["state":"connected", "message":"已验证",
-                                  "recordings":["items":try JSONSerialization.jsonObject(with: JSONEncoder().encode(entries)), "battery":83]]
+            var list: [String: Any] = ["items":try JSONSerialization.jsonObject(with: JSONEncoder().encode(entries))]
+            if telemetry { list["battery"] = 83; list["availableBytes"] = 12_500_000_000 }
+            dict["connection"] = ["state":"connected", "message":"已验证", "recordings":list]
         }
         var mic = dict["microphone"] as! [String: Any]
         mic["outputs"] = [["name":"BlackHole 2ch", "id":"test-only", "format":"48000 Hz · 2 声道 · f32", "supported":true]]
@@ -87,7 +90,53 @@ import AVFoundation
                            "completedCount": 0, "totalCount": 0, "attempt": 0,
                            "directory": "/Music/E1", "message": "", "currentFilename": "", "state": "idle",
                            "copied": 0, "total": 0, "files": []] as [String: Any]
+        dict["archive"] = (dict["archive"] as! [String: Any]).merging(archive) { _, new in new }
         return try JSONDecoder().decode(Snapshot.self, from: JSONSerialization.data(withJSONObject: dict))
+    }
+
+    private static func checkRecordingDrop() async throws {
+        let manager = FileManager.default
+        let root = URL.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        let out = root.appendingPathComponent("drop", isDirectory: true)
+        try manager.createDirectory(at: out, withIntermediateDirectories: true)
+        defer { try? manager.removeItem(at: root) }
+        let index = root.appendingPathComponent("index")
+        let model = Companion(defaults: preferences, index: index, watcher: FixtureInput())
+        let scope = Destination(pair: "sample", directory: root.path)
+        var book = SyncBook()
+        book.recordingDrop = try RecordingDrop(source: scope, folder: out)
+        book.clockSetupID = scope.pair
+        try book.save(to: index)
+        let source = root.appendingPathComponent("example.mp3")
+        let target = out.appendingPathComponent("example.mp3")
+        let bytes = Data(repeating: 0x51, count: 424500)
+        try bytes.write(to: source)
+        let digest = SHA256.hash(data: bytes).map { String(format: "%02x", $0) }.joined()
+        let file: [String: Any] = ["id": 3, "path": source.path, "sha256": digest, "imported": true]
+        var archive: [String: Any] = ["directory": root.path, "files": [file], "runId": 1, "state": "complete", "preview": true]
+        model.consume(try fixture(live: false, archive: archive))
+        precondition(model.clockRequest?.setupID == scope.pair && model.dropFolder != nil)
+        precondition(model.connected && model.refreshCommand().clock?.setupID == scope.pair,
+                     "Reauthentication after a silent disconnect must recheck clock consent")
+        precondition(model.deliveryTask == nil && !manager.fileExists(atPath: target.path))
+        archive["preview"] = false
+        archive["runId"] = 2
+        try Data([0x20]).write(to: target)
+        model.consume(try fixture(live: false, archive: archive))
+        await model.deliveryTask?.value
+        precondition(model.canRetryDrop && model.saved[3] != nil && model.result != nil)
+        try manager.removeItem(at: target)
+        model.retryDrop()
+        await model.deliveryTask?.value
+        let received = try Data(contentsOf: target)
+        precondition(received == bytes && !model.canRetryDrop)
+        model.consume(try fixture(live: false, archive: archive, setupID: "other", telemetry: false))
+        precondition(model.battery == nil && model.storageDetail == nil)
+        precondition(model.clockRequest == nil && model.dropFolder == nil)
+        precondition(model.refreshCommand().clock == nil)
+        let request = try JSONSerialization.jsonObject(with: JSONEncoder().encode(Command("refresh"))) as! [String: Any]
+        precondition(request["clock"] == nil)
+        print("Recording drop scope, preview isolation, retry and legacy telemetry passed")
     }
 
     // Observe delivery rather than sampling main-actor state after a sleep.
@@ -185,6 +234,7 @@ import AVFoundation
         let restored = try JSONDecoder().decode(ResidentInput.self,from:JSONEncoder().encode(options))
         precondition(restored.forPair("sample") == options)
         precondition(!restored.forPair("other").keys && restored.forPair("other").output == nil)
+        try await checkRecordingDrop()
         await checkInputRequestEvents()
         print("Input request events passed")
 #if !E1_CI
@@ -236,6 +286,8 @@ import AVFoundation
         model.consume(idle)
         precondition(model.paired && model.connected && !model.live && !model.mapping)
         precondition(model.pending == [3,2] && model.available.count == 2 && model.battery == 83)
+        precondition(model.availableBytes == 12_500_000_000 && model.storageDetail != nil)
+        precondition(!model.autoClock && model.clockRequest == nil && model.dropFolder == nil)
         precondition(model.phase == "蓝牙直连")
         model.openSettings = { pane = $0 }
         model.openLibrary = { libraries += 1 }
@@ -322,6 +374,7 @@ import AVFoundation
         precondition(model.fileRoute == "蓝牙直连" && model.inputRoute == "Wi-Fi")
         model.consume(try fixture(live: false, paired: false))
         precondition(!model.connected && !model.paired && model.recordings.isEmpty && model.battery == nil)
+        precondition(model.availableBytes == nil && model.storageDetail == nil)
         try checkPresentationStates()
         // A Data slice can retain the entire stream behind an empty range.
         // Exercise sustained voice packets, partial writes and backpressure.

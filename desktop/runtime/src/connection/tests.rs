@@ -6,6 +6,34 @@ use std::net::{TcpListener, TcpStream};
 use std::thread;
 
 #[test]
+fn clock_request_is_pair_scoped_bounded_and_requires_a_live_undo_receipt() {
+    let mut action = ClockRequest {
+        setup_id: "paired".into(),
+        undo: None,
+    };
+    let now = 1_780_000_000;
+    assert_eq!(
+        action.target("paired", Some(now - 12), None, now),
+        Ok((now - 12, now))
+    );
+    assert!(action.target("another", Some(now - 12), None, now).is_err());
+    assert!(action.target("paired", None, None, now).is_err());
+    assert!(action.target("paired", Some(now + 4), None, now).is_err());
+    assert!(action
+        .target("paired", Some(now - 86401), None, now)
+        .is_err());
+    action.undo = Some(now - 40);
+    assert!(action.target("paired", Some(now), None, now).is_err());
+    assert!(action
+        .target("paired", Some(now), Some(now - 41), now)
+        .is_err());
+    assert_eq!(
+        action.target("paired", Some(now), Some(now - 40), now),
+        Ok((now, now - 40))
+    );
+}
+
+#[test]
 fn missing_and_invalid_pairing_have_recovery_states_without_secrets() {
     let directory = tempfile::tempdir().unwrap();
     let path = directory.path().join("session.json");

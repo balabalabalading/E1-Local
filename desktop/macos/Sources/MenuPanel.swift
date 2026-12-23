@@ -62,6 +62,20 @@ struct MenuPanel: View {
                 channel("当前文件通道", status.file, model.connected ? .green : .secondary)
                 channel("当前语音通道", status.voice, model.live ? Theme.blue : .secondary)
             }
+            if model.connected && (model.battery != nil || model.storageDetail != nil) {
+                HStack(spacing: 8) {
+                    if let level = model.battery {
+                        Label("电量 \(level)%", systemImage: "battery.\(((level + 12) / 25) * 25)percent")
+                            .foregroundStyle(level <= 15 ? Color.orange : Color.secondary)
+                    }
+                    Spacer(minLength: 0)
+                    if let space = model.storageDetail {
+                        Label("剩余 \(space)", systemImage: "internaldrive")
+                            .foregroundStyle(.secondary)
+                    }
+                }
+                .font(Theme.caption)
+            }
             if !model.connected, let reason = model.failure {
                 HelpText(reason)
                 Button("检查设备…") { model.openSettings(.device) }.buttonStyle(.link)
@@ -144,6 +158,10 @@ struct MenuPanel: View {
             if model.transferring { TransferProgress(model: model) }
             else if model.state?.archive.canRetry == true {
                 Button("继续同步", action: model.retry).disabled(model.working)
+            }
+            if model.canRetryDrop && !model.delivering {
+                Button("部分录音未投递，查看并重试…") { model.openSettings(.transfer) }
+                    .buttonStyle(.link)
             }
         }
     }

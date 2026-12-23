@@ -164,6 +164,8 @@ struct DeviceSettings: View {
     let model: Companion
     let state: Snapshot
     @State private var proposed: DeviceOperation?
+    @State private var confirmClock = false
+    @State private var clockPair: String?
     private var usb: USB { state.usb }
 
     var body: some View {
@@ -179,6 +181,28 @@ struct DeviceSettings: View {
             channel("当前语音通道", detail: "将 E1 采集的声音传到 Mac。", status: channels.voice,
                     color: model.live ? Theme.blue : .secondary)
             if let error = model.failure { HelpText(error) }
+        }
+        PanelCard(title: "设备时间") {
+            Toggle("连接时按 Mac 时间自动校准 E1", isOn: Binding(get: { model.autoClock }, set: { enabled in
+                if enabled {
+                    clockPair = model.location?.pair
+                    confirmClock = true
+                } else { model.setAutoClock(false) }
+            }))
+            .toggleStyle(.switch).disabled(!model.paired || model.working)
+            .alert("允许调整这台 E1 的系统时间？", isPresented: $confirmClock) {
+                Button("取消", role: .cancel) {}
+                Button("开启并检查") {
+                    if let clockPair, model.location?.pair == clockPair { model.setAutoClock(true) }
+                }
+            } message: {
+                Text("现在及以后刷新清单时会检查时间。仅在设备空闲且时差为 5 秒至 24 小时时调整。设备服务未重启时，30 分钟内可撤销上次校时。")
+            }
+            HelpText("仅对当前配对生效。录音期间不调整，不改动已有录音或时区。")
+            if let detail = model.clockMessage { HelpText(detail) }
+            if model.connected, model.clockUndo != nil {
+                Button("撤销上次校时并关闭自动校时", action: model.undoClock).disabled(model.working)
+            }
         }
         PanelCard(title: "系统权限") {
             HelpText("连接失败时，请检查 E1 Local 的本地网络和蓝牙权限。")
@@ -377,6 +401,22 @@ struct TransferSettings: View {
             Toggle("自动同步新录音", isOn: Binding(get: { model.autoSync }, set: model.automatic))
                 .toggleStyle(.switch).disabled(!model.autoSync && (!model.connected || model.working))
             HelpText("开启后每分钟检查一次，只同步此后完成的录音；已有录音请在录音库手动选择。更换目录后需重新开启。")
+        }
+        PanelCard(title: "同步后投递") {
+            if let drop = model.dropFolder {
+                Text(drop.directory).lineLimit(2).truncationMode(.middle).textSelection(.enabled)
+                HStack {
+                    Button("更改投递目录…", action: model.chooseDrop).disabled(model.working)
+                    Button("停止投递", action: model.disableDrop).disabled(model.delivering)
+                    if model.canRetryDrop {
+                        Button("重试投递", action: model.retryDrop).disabled(model.working)
+                    }
+                }
+            } else {
+                Button("选择投递目录…", action: model.chooseDrop).disabled(model.working || !model.paired)
+            }
+            HelpText("仅将新同步且校验通过的录音复制到另一个本机目录，不覆盖同名文件。更换设备或同步目录后需重新设置。")
+            if let text = model.dropMessage { HelpText(text) }
         }
         PanelCard(title: "Mac 副本") {
             HelpText("在录音库删除时，只将 Mac 副本移到废纸篓。E1 原件仍会保留，需要时可手动重新同步。")

@@ -368,6 +368,27 @@ fn legacy_authenticated_transport_cannot_trash_recordings() {
 
 #[cfg(unix)]
 #[test]
+fn tls_microphone_waits_for_the_short_clock_transaction() {
+    let (identity, trust, _, _) = identity_fixture();
+    let mut config = tls_config();
+    config.arecord = capture_fixture("pcm.sh");
+    let (address, task, state) = tls_pair(config, identity);
+    let correction = state.correction.lock().unwrap();
+    let transaction = state.recording_io.lock().unwrap();
+    let stream = trust.connect(address, Duration::from_secs(2)).unwrap();
+    let mut reader = authenticate_client(stream, "MIC");
+    thread::sleep(Duration::from_millis(30));
+    drop(transaction);
+    drop(correction);
+    assert_eq!(
+        read_line_limited(&mut reader).unwrap(),
+        "OK PCM S16_LE 16000 1\n"
+    );
+    task.join().unwrap();
+}
+
+#[cfg(unix)]
+#[test]
 fn tls_microphone_stream_flushes_header_and_simulated_pcm() {
     let capture = capture_fixture("pcm.sh");
     let (identity, trust, _, _) = identity_fixture();
@@ -673,7 +694,11 @@ fn unavailable_recordings_are_not_offered_for_import() {
     cfg.database = temp.path().join("records.db");
     cfg.recording_root = temp.path().to_owned();
     assert!(Command::new("/usr/bin/sqlite3").arg(&cfg.database).arg("CREATE TABLE record_table (id,createTime,playbackPath,waveFormDuration,newState,storageType,downloadState,titleName); INSERT INTO record_table VALUES(1,'','/etc/sogou/welcome.mp3',5,1,0,0,'intro');").status().unwrap().success());
-    assert!(list_json(&cfg).unwrap().contains("\"selectable\":false"));
+    assert!(
+        list_json(&cfg, &State::new())
+            .unwrap()
+            .contains("\"selectable\":false")
+    );
 }
 
 #[cfg(unix)]
@@ -693,6 +718,41 @@ fn mic_does_not_announce_ready_before_first_samples_or_leak_a_stalled_capture() 
     task.join().unwrap();
     assert!(!state.mic_running.load(Ordering::Acquire));
     assert_eq!(state.mic_pid.load(Ordering::Acquire), 0);
+}
+
+#[cfg(unix)]
+#[test]
+fn telemetry_uses_only_available_blocks_on_the_recording_mount() {
+    assert_eq!(super::telemetry::capacity(0, 4096), Some(0));
+    assert_eq!(super::telemetry::capacity(3, 4096), Some(12288));
+    assert_eq!(super::telemetry::capacity(3, 0), None);
+    assert_eq!(super::telemetry::capacity(u64::MAX, 4096), None);
+    assert_eq!(super::telemetry::available_bytes(Path::new("/")), None);
+}
+
+#[cfg(unix)]
+#[test]
+fn tls_clock_rejects_malformed_or_busy_requests_without_writing_time() {
+    for (command, busy, reason) in [
+        ("CLOCK 1780000000 1780000020 extra", false, "INVALID"),
+        ("CLOCK 1780000000 1780000020", true, "BUSY"),
+        ("CLOCK 0 0", false, "INVALID"),
+        ("CLOCK_UNDO", false, "INVALID"),
+    ] {
+        let (identity, trust, _, _) = identity_fixture();
+        let state = protocol_tests::test_state();
+        state.mic_running.store(busy, Ordering::Release);
+        let (address, task, _) = tls_pair_with_state(tls_config(), identity, state);
+        let mut reader = authenticate_client(
+            trust.connect(address, Duration::from_secs(2)).unwrap(),
+            command,
+        );
+        assert_eq!(
+            read_line_limited(&mut reader).unwrap().trim(),
+            format!("ERR CLOCK {reason}")
+        );
+        task.join().unwrap();
+    }
 }
 
 #[test]
