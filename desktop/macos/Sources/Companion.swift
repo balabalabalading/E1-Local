@@ -54,6 +54,7 @@ final class Companion {
     private(set) var clockUndo: UInt64?
     private(set) var dropMessage: String?
     private(set) var delivering = false
+    @ObservationIgnored private var refreshAfterDelivery = false
     private var undelivered: [FinishedFile] = []
     @ObservationIgnored private(set) var deliveryTask: Task<Void, Never>?
     private(set) var connected = false
@@ -95,7 +96,11 @@ final class Companion {
     @ObservationIgnored private let defaults: UserDefaults
     @ObservationIgnored private let index: URL
 
-    init(defaults: UserDefaults = .standard, index: URL = SyncBook.defaultPath, watcher: any InputSensor = InputWatcher()) {
+    @ObservationIgnored private let invoke: @MainActor (any Encodable & Sendable) async throws -> Snapshot
+
+    init(defaults: UserDefaults = .standard, index: URL = SyncBook.defaultPath, watcher: any InputSensor = InputWatcher(),
+         invoke: @escaping @MainActor (any Encodable & Sendable) async throws -> Snapshot = { try await Native.call($0) }) {
+        self.invoke = invoke
         self.watcher = watcher
         self.defaults = defaults
         self.index = index
@@ -218,7 +223,7 @@ final class Companion {
             guard !exiting, version == revision else { return }
             if startsInput && suspended { action = ""; return }
             do {
-                let next = try await Native.call(request)
+                let next = try await invoke(request)
                 guard !exiting, version == revision else { return }
                 if startsInput && suspended { action = ""; return }
                 action = ""
@@ -242,6 +247,7 @@ final class Companion {
         state = next
         if before?.pairing.setupID != next.pairing.setupID || before?.archive.directory != next.archive.directory {
             deliveryTask?.cancel()
+            refreshAfterDelivery = false
             undelivered = []
             dropMessage = nil
             if before?.pairing.setupID != next.pairing.setupID {
@@ -337,6 +343,7 @@ final class Companion {
 
     func refresh(automatic: Bool = false, clock: ClockRequest? = nil) {
         guard paired, !working else { return }
+        refreshAfterDelivery = false
         issue(refreshCommand(clock: clock)) { [weak self] state in
             guard let self, let location = self.location, state.connection?.recordings != nil else { return }
             if automatic && self.autoSync {
@@ -864,10 +871,21 @@ final class Companion {
         player.close()
     }
 
+    private var needsForegroundRefresh: Bool {
+        paired && (!connected || (lastUpdate?.timeIntervalSinceNow ?? -100) < -45)
+    }
+
     func foreground() {
+        // Let input restoration proceed, but keep only one pending request
+        // tied to this delivery. A pair or destination change cancels it.
+        if delivering {
+            if !suspended && !exiting && needsForegroundRefresh { refreshAfterDelivery = true }
+            schedule()
+            return
+        }
         schedule()
         guard !working else { return }
-        if paired && (!connected || (lastUpdate?.timeIntervalSinceNow ?? -100) < -45) {
+        if needsForegroundRefresh {
             refresh(automatic: autoSync)
         } else if popoverVisible && connected { warm() }
     }
@@ -898,6 +916,10 @@ final class Companion {
         guard !suspended, !exiting, !deleting, action.isEmpty, let state else { return }
         updateWatcher()
         if reconcileKeys() { return }
+        if refreshAfterDelivery && !working {
+            refreshAfterDelivery = false
+            if needsForegroundRefresh { refresh(automatic: autoSync); return }
+        }
         if !inputDirty { warm() }
         let delay: Double
         if inputDirty { delay = 0.012 }
@@ -955,6 +977,7 @@ final class Companion {
         timer?.cancel()
         stopPreview()
         connected = false
+        refreshAfterDelivery = false
         clearTelemetry()
         updateIcon()
         // The gate closes before stopping. Wait for any already-dispatched

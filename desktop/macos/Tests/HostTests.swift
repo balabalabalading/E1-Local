@@ -99,7 +99,6 @@ import CryptoKit
         try manager.createDirectory(at: out, withIntermediateDirectories: true)
         defer { try? manager.removeItem(at: root) }
         let index = root.appendingPathComponent("index")
-        let model = Companion(defaults: preferences, index: index, watcher: FixtureInput())
         let scope = Destination(pair: "sample", directory: root.path)
         var book = SyncBook()
         book.recordingDrop = try RecordingDrop(source: scope, folder: out)
@@ -112,17 +111,24 @@ import CryptoKit
         let digest = SHA256.hash(data: bytes).map { String(format: "%02x", $0) }.joined()
         let base = try fixture(live: false)
         let file = FinishedFile(id: 3, path: source.path, sha256: digest, imported: true)
-        func sample(run: UInt64, preview: Bool, pair: String = "sample") -> Snapshot {
+        func sample(run: UInt64, preview: Bool, pair: String = "sample", online: Bool = true) -> Snapshot {
             let archive = Archive(runId: run, active: false, preview: preview, canRetry: false,
                                   completedCount: 1, totalCount: 1, attempt: 1, directory: root.path,
                                   message: "", currentFilename: "", state: "complete", copied: 0, total: 0, files: [file])
             let original = base.connection!.recordings!
             let list = pair == scope.pair ? original : Listing(items: original.items, battery: nil, trashSupported: nil)
             return Snapshot(pairing: Pairing(state: "ready", message: "", setupID: pair),
-                            connection: Connection(state: "connected", message: "", recordings: list),
+                            connection: Connection(state: online ? "connected" : "disconnected",
+                                                   message: "", recordings: online ? list : nil),
                             preference: base.preference, bluetoothReady: base.bluetoothReady, busy: false,
                             link: base.link, fileLink: base.fileLink, micLink: nil, archive: archive,
                             microphone: base.microphone, keys: base.keys, usb: base.usb)
+        }
+        var calls = [String]()
+        let refreshed = sample(run: 2, preview: false)
+        let model = Companion(defaults: preferences, index: index, watcher: FixtureInput()) { command in
+            calls.append((command as! Command).action)
+            return refreshed
         }
         model.consume(sample(run: 1, preview: true))
         precondition(model.clockRequest?.setupID == scope.pair && model.dropFolder != nil)
@@ -135,7 +141,20 @@ import CryptoKit
         precondition(model.canRetryDrop && model.saved[3] != nil && model.result != nil)
         try manager.removeItem(at: target)
         model.retryDrop()
+        // The copy completion cannot run on the main actor until we yield.
+        // Model a disconnected foreground request while delivery owns the gate.
+        model.consume(sample(run: 2, preview: false, online: false))
+        precondition(model.delivering && !model.connected && !model.autoSync && !model.keysEnabled)
+        model.foreground()
+        model.foreground()
+        precondition(calls.isEmpty && model.action.isEmpty)
         await model.deliveryTask?.value
+        let deadline = ContinuousClock.now + .seconds(3)
+        while !model.action.isEmpty && ContinuousClock.now < deadline { await Task.yield() }
+        guard calls == ["refresh"], model.connected, model.battery != nil else {
+            print("Foreground refresh lost or repeated after delivery", calls)
+            exit(54)
+        }
         let received = try Data(contentsOf: target)
         precondition(received == bytes && !model.canRetryDrop)
         model.consume(sample(run: 2, preview: false, pair: "other"))
