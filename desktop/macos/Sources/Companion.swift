@@ -235,6 +235,7 @@ final class Companion {
                 resident = stored?.forPair(pair) ?? ResidentInput(setupID: pair)
                 keyRecovery = KeyRecovery()
             }
+            refreshAfterKeys = false
             rebuild()
         }
         if let connection = next.connection {
