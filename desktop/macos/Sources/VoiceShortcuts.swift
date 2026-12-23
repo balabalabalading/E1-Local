@@ -1,9 +1,13 @@
 import Carbon.HIToolbox
 
-enum VoiceShortcutAction: String, Identifiable {
+enum VoiceShortcutAction: String, Identifiable, CaseIterable {
     case toggle = "4"
     case hold = "2"
     case stop = "3"
+    case volumeUp = "5"
+    case volumeDown = "6"
+
+    var optional: Bool { self == .volumeUp || self == .volumeDown }
 
     var id: Self { self }
     var button: String {
@@ -11,6 +15,8 @@ enum VoiceShortcutAction: String, Identifiable {
         case .toggle: "录音与暂停键"
         case .hold: "MARK 键"
         case .stop: "STOP 键"
+        case .volumeUp: "音量加键"
+        case .volumeDown: "音量减键"
         }
     }
 }
@@ -19,6 +25,7 @@ struct VoiceShortcutMappings: Equatable {
     let toggle: Shortcut
     let hold: Shortcut
     let stop: Shortcut
+    let volumeUp, volumeDown: Shortcut?
 
     static let defaults = Self(
         toggle: Shortcut(key: UInt16(kVK_ANSI_V), modifiers: [UInt16(kVK_RightControl), UInt16(kVK_Command)]),
@@ -26,37 +33,52 @@ struct VoiceShortcutMappings: Equatable {
         stop: Shortcut(key: VoiceShortcutKeys.returnKey.code, modifiers: [])
     )
 
-    init(toggle: Shortcut, hold: Shortcut, stop: Shortcut) {
+    init(toggle: Shortcut, hold: Shortcut, stop: Shortcut, volumeUp: Shortcut? = nil, volumeDown: Shortcut? = nil) {
         self.toggle = toggle
         self.hold = hold
         self.stop = stop
+        self.volumeUp = volumeUp
+        self.volumeDown = volumeDown
     }
 
     init(shortcuts: [String: Shortcut]) {
         self.init(toggle: shortcuts[VoiceShortcutAction.toggle.rawValue] ?? Self.defaults.toggle,
                   hold: shortcuts[VoiceShortcutAction.hold.rawValue] ?? Self.defaults.hold,
-                  stop: shortcuts[VoiceShortcutAction.stop.rawValue] ?? Self.defaults.stop)
+                  stop: shortcuts[VoiceShortcutAction.stop.rawValue] ?? Self.defaults.stop,
+                  volumeUp: shortcuts[VoiceShortcutAction.volumeUp.rawValue],
+                  volumeDown: shortcuts[VoiceShortcutAction.volumeDown.rawValue])
     }
 
-    subscript(_ action: VoiceShortcutAction) -> Shortcut {
+    subscript(_ action: VoiceShortcutAction) -> Shortcut? {
         switch action {
         case .toggle: toggle
         case .hold: hold
         case .stop: stop
+        case .volumeUp: volumeUp
+        case .volumeDown: volumeDown
         }
     }
 
-    func replacing(_ action: VoiceShortcutAction, with shortcut: Shortcut) -> Self {
-        switch action {
-        case .toggle: Self(toggle: shortcut, hold: hold, stop: stop)
-        case .hold: Self(toggle: toggle, hold: shortcut, stop: stop)
-        case .stop: Self(toggle: toggle, hold: hold, stop: shortcut)
-        }
+    func replacing(_ action: VoiceShortcutAction, with shortcut: Shortcut?) -> Self {
+        Self(toggle: action == .toggle ? shortcut ?? toggle : toggle,
+             hold: action == .hold ? shortcut ?? hold : hold,
+             stop: action == .stop ? shortcut ?? stop : stop,
+             volumeUp: action == .volumeUp ? shortcut : volumeUp,
+             volumeDown: action == .volumeDown ? shortcut : volumeDown)
     }
 
     var conflicts: Bool {
-        toggle.conflictsWithVoiceShortcut(hold) || toggle.conflictsWithVoiceShortcut(stop)
-            || hold.conflictsWithVoiceShortcut(stop)
+        let assigned = VoiceShortcutAction.allCases.compactMap { self[$0] }
+        return assigned.enumerated().contains { i, item in
+            assigned.dropFirst(i + 1).contains { item.conflictsWithVoiceShortcut($0) }
+        }
+    }
+}
+
+extension SetVoiceShortcuts {
+    init(mappings: VoiceShortcutMappings) {
+        self.init(toggle: mappings.toggle, hold: mappings.hold, stop: mappings.stop,
+                  volumeUp: mappings.volumeUp, volumeDown: mappings.volumeDown)
     }
 }
 
