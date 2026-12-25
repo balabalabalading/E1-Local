@@ -1,18 +1,11 @@
-#!/usr/bin/env python3
-"""Offline evidence index, not a license chooser, SBOM or bundler (Python 3.11+)."""
-import argparse
+"""Collect and verify license evidence from locked Cargo sources."""
 from collections import defaultdict, deque
 import hashlib
 import json
-from pathlib import Path
 import re
-import subprocess
 import tarfile
-from pathlib import PurePosixPath
-import tomllib
+from pathlib import Path, PurePosixPath
 
-TARGET = 'aarch64-apple-darwin'
-FEATURES = ['tauri/custom-protocol']
 TEXT_PREFIX = re.compile(r'^(LICENSE|LICENCE|COPYING|COPYRIGHT|NOTICE)(?:$|[._-])', re.I)
 
 
@@ -161,7 +154,7 @@ def validate_supplemental(metadata, locked, root):
             data = source.read_bytes()
             if len(data) != text['bytes'] or sha256(data) != text['sha256']:
                 raise SourceMismatch('Supplemental text hash mismatch')
-            texts.append({**text, 'repositoryPath': 'desktop/app/third-party/supplemental/' + text['path']})
+            texts.append({**text, 'repositoryPath': 'docs/legal/supplemental/' + text['path']})
         if not texts:
             raise SourceMismatch('Empty supplemental material mapping')
         guidance_only = all(text['kind'] == 'upstream-license-guidance' for text in texts)
@@ -169,100 +162,3 @@ def validate_supplemental(metadata, locked, root):
                             'supplementalVcs': {'commit': entry['vcsCommit'], 'pathInVcs': entry['pathInVcs']},
                             'supplementalTexts': texts, 'supplementalPending': entry['pending']}
     return result
-
-
-def add_supplemental(record, mapping):
-    # Do not remove archive gaps or blend repository evidence into archive texts.
-    if record['id'] in mapping:
-        record.update(mapping[record['id']])
-
-
-def generate(metadata, lock_data, output, repo):
-    output.mkdir(parents=True, exist_ok=False)
-    locked = {(p['name'], p['version'], p.get('source')): p.get('checksum') for p in lock_data['package']}
-    packages = {p['id']: p for p in metadata['packages']}
-    nodes = {n['id']: n for n in metadata['resolve']['nodes']}
-    roles = classify(metadata)
-    supplemental = validate_supplemental(metadata, locked, repo / 'desktop/app/third-party/supplemental')
-    records = []
-    for package in sorted(packages.values(), key=lambda p: package_key(p)):
-        package_roles = sorted(roles.get(package['id'], set()))
-        if not package_roles:
-            continue
-        record = {'id': package_key(package), 'name': package['name'], 'version': package['version'],
-                  'source': package.get('source'), 'repository': package.get('repository'),
-                  'licenseExpression': package.get('license'), 'roles': package_roles,
-                  'resolvedFeatures': nodes[package['id']]['features'],
-                  'targets': sorted({kind for target in package['targets'] for kind in target['kind']}),
-                  'hasBuildScript': any('custom-build' in target['kind'] for target in package['targets']),
-                  'edges': [{'package': package_key(packages[edge['pkg']]), 'kinds': edge['dep_kinds']}
-                            for edge in sorted(nodes[package['id']]['deps'], key=lambda e: package_key(packages[e['pkg']]))],
-                  'texts': [], 'gaps': []}
-        if (package.get('source') or '').startswith('registry+'):
-            record['lockChecksum'] = locked.get((package['name'], package['version'], package['source']))
-            record['archiveUrl'] = f"https://static.crates.io/crates/{package['name']}/{package['name']}-{package['version']}.crate"
-            record['texts'], record['gaps'] = collect_texts(package, locked, output)
-        elif package.get('source'):
-            record['gaps'].append('unsupported-non-registry-source')
-        else:
-            record['gaps'].append('project-license-decision-outside-this-index')
-        add_supplemental(record, supplemental)
-        records.append(record)
-    release = repo / 'desktop/app/src-tauri/target/release'
-    evidence = []
-    for name in ['e1-local-desktop', 'tauri', 'ring', 'unicode-ident']:
-        target = ('bin-' if name == 'e1-local-desktop' else 'lib-') + name.replace('-', '_') + '.json'
-        if name == 'e1-local-desktop':
-            target = 'bin-e1-local-desktop.json'
-        for path in sorted((release / '.fingerprint').glob(name + '-*/' + target)):
-            fingerprint = json.loads(path.read_text())
-            evidence.append({'package': name, 'features': json.loads(fingerprint['features'])})
-    executable = release / 'bundle/macos/E1 Local.app/Contents/MacOS/e1-local-desktop'
-    artifact = {'path': executable.relative_to(repo).as_posix(), 'sha256': sha256(executable.read_bytes())} if executable.is_file() else None
-    index = {'schemaVersion': 2, 'target': TARGET, 'metadataFeatures': FEATURES,
-             'root': package_key(packages[metadata['resolve']['root']]),
-             'cargoLockSha256': sha256((repo / 'desktop/app/src-tauri/Cargo.lock').read_bytes()),
-             'metadataCommand': ['cargo', 'metadata', '--manifest-path', 'desktop/app/src-tauri/Cargo.toml', '--locked', '--offline', '--filter-platform', TARGET, '--features', ','.join(FEATURES), '--format-version', '1'],
-             'releaseArtifactObserved': artifact, 'releaseFingerprintFeaturesObserved': evidence,
-             'supplementalManifest': {'repositoryPath': 'desktop/app/third-party/supplemental/manifest.json',
-                                      'sha256': sha256((repo / 'desktop/app/third-party/supplemental/manifest.json').read_bytes())}
-                                     if (repo / 'desktop/app/third-party/supplemental/manifest.json').is_file() else None,
-             'limitations': [
-                 'Cargo metadata includes unified features and test dependencies: conservative candidate graph, not a proven final binary closure.',
-                 'runtime-candidate follows normal edges excluding proc-macro; host-build follows build/proc-macro paths; dev follows only root dev edges and their normal/build paths. Roles can overlap.',
-                 'Roles are package-edge reachability, not compilation-unit roles. A runtime-candidate package may also contain a host build script (hasBuildScript); dev includes its host work.',
-                 'Generated code, static libraries, Rust std/compiler-builtins, embedded ARM helper binaries and npm tooling are not proven covered by Cargo text collection.',
-                 'Named files are conservatively collected recursively; nested/data/SPDX metadata may have narrower scope. Presence does not establish that every applicable license/attribution was found.',
-                 'SPDX expressions are preserved verbatim. No OR branch is selected; AND obligations are not collapsed. No legal compliance or redistribution conclusion.',
-                 'Text integrity uses the matching Cargo checksum manifest or verifies the exact cached .crate archive SHA-256 against Cargo.lock; no new download or independent remote provenance validation.',
-                 'Not bundled, not a complete THIRD-PARTY-NOTICES/SBOM, not Windows/ARM acceptance; selectors and all listed gaps require separate review.'
-             ], 'packages': records}
-    (output / 'index.json').write_text(json.dumps(index, indent=2, ensure_ascii=False) + '\n')
-    gaps = [{'package': r['id'], 'roles': r['roles'], 'gaps': r['gaps'],
-             'supplementalStatus': r.get('supplementalStatus'),
-             'supplementalPending': r.get('supplementalPending', [])} for r in records if r['gaps']]
-    (output / 'gaps.json').write_text(json.dumps({'gaps': gaps, 'unresolvedScope': index['limitations']}, indent=2) + '\n')
-    return index
-
-
-def main():
-    parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument('--output', type=Path, required=True, help='New directory only; never overwrites evidence')
-    args = parser.parse_args()
-    repo = Path(__file__).resolve().parents[3]
-    lock = repo / 'desktop/app/src-tauri/Cargo.lock'
-    before = lock.read_bytes()
-    result = subprocess.run(['cargo', 'metadata', '--manifest-path', str(lock.with_name('Cargo.toml')), '--locked', '--offline', '--filter-platform', TARGET, '--features', ','.join(FEATURES), '--format-version', '1'], check=True, capture_output=True, text=True)
-    metadata = json.loads(result.stdout)
-    index = generate(metadata, tomllib.loads(before.decode()), args.output, repo)
-    if lock.read_bytes() != before:
-        raise SourceMismatch('Cargo lock changed during generation')
-    third_party = [p for p in index['packages'] if p['source']]
-    print(json.dumps({'packages': len(index['packages']), 'thirdPartyPackages': len(third_party),
-                      'textFiles': sum(len(p['texts']) for p in third_party),
-                      'missingTexts': [p['id'] for p in third_party if p['gaps']],
-                      'roleCounts': {role: sum(role in p['roles'] for p in third_party) for role in ['runtime-candidate', 'host-build', 'dev']}}))
-
-
-if __name__ == '__main__':
-    main()

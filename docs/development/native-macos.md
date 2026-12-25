@@ -22,9 +22,9 @@ E1_TEST_APP="$PWD/desktop/macos/target/release/E1 Local.app" python3.11 desktop/
 
 发行验证使用 `desktop/macos/build.sh --release`，应用位于 `desktop/macos/target/release/E1 Local.app`。退出旧版后，将构建好的 Release 应用复制到「应用程序」文件夹并打开。Release 默认临时签名，可通过 `E1_SIGN_IDENTITY` 指定本机签名身份。构建应用会嵌入已校验的 ARM 设备服务，不连接、不安装到录音笔。使用 `--build-hardware` 会额外生成手动调用的硬件验证工具。
 
-需要复核设备程序时，安装 Rust 的 `aarch64-unknown-linux-musl` 目标，并将 `E1_ZIG` 设为已核对来源的 Zig 0.15.2 可执行文件绝对路径。运行 `sh device/e1_wifi_agent/build-tls-macos.sh`。脚本只构建候选文件，不会更新录音笔。编译器、构建目录和路径映射参数都会影响输出，不能假设不同机器的摘要相同。仓库内设备程序的固定摘要与流程见[设备程序说明](../device/service/vendor/README.md)。
+需要复核设备程序时，安装 Rust 的 `aarch64-unknown-linux-musl` 目标，并将 `E1_ZIG` 设为已核对来源的 Zig 0.15.2 可执行文件绝对路径。运行 `sh device/e1_wifi_agent/build-tls-macos.sh`。脚本只构建候选文件，不会更新录音笔。编译器、构建目录和路径映射参数都会影响输出，不能假设不同机器的摘要相同。仓库内设备程序的固定摘要与流程见[设备程序说明](../../device/service/vendor/README.md)。
 
-构建自动包含[许可和对应源码](third-party-native.md)。本地验收镜像使用 `E1_SIGN_IDENTITY` 指定 Developer ID Application 证书指纹，并运行 `desktop/macos/package-local.sh 路径`。路径必须尚未创建。脚本会核对签名、只读挂载、核验包内资源并生成 SHA-256。该入口仅用于本地签名，不启用可信时间戳，不提交 Apple 公证或公开分发。
+构建自动包含[许可和对应源码](../legal/third-party-native.md)。本地验收镜像使用 `E1_SIGN_IDENTITY` 指定 Developer ID Application 证书指纹，并运行 `desktop/macos/package-local.sh 路径`。路径必须尚未创建。脚本会核对签名、只读挂载、核验包内资源并生成 SHA-256。该入口仅用于本地签名，不启用可信时间戳，不提交 Apple 公证或公开分发。
 
 ### Debug 语音日志
 
@@ -70,13 +70,13 @@ E1 Local 通过 BlackHole 2ch 提供实时音频输入。语音识别、文字�
 - 按键只发送快捷键，无需等待音频到达。仅开启「使用 E1 实体按键」时，语音输入软件仍使用其自身配置的麦克风，E1 Local 只发送快捷键。看到「E1 按键由 Mac 接管」后再按键。若语音输入软件没有响应，请先检查「实体按键 → 最近收到」是否显示相应键名，再核对软件快捷键、麦克风通道及辅助功能权限。
 - Mac 会接管除锁屏键外的 E1 按键，原机按键功能会暂停。要独立录音、切换连接方式或维护设备，先结束语音输入并关闭按键输入。更换虚拟通道前关闭两个开关。休眠和退出会尝试停止采音并释放按键。唤醒或重连不会恢复上一句。
 
-<img src="images/permissions.png" width="740" alt="实体按键设置，显示辅助功能授权入口和三个实体按键的快捷键映射">
+<img src="../images/permissions.png" width="740" alt="实体按键设置，显示辅助功能授权入口和三个实体按键的快捷键映射">
 
 在「使用指南 → 语音输入」完成配置后，点击「试一试」下方的真实文本框，用任一种已就绪的方式说话。测试文字离开该页时清空。
 
 实时音频只经过内存缓冲。Wi-Fi 传输单声道 16 kHz PCM，蓝牙使用参照 [RFC 3551 第 4.5.1 节](https://www.rfc-editor.org/rfc/rfc3551.html#section-4.5.1) 实现的 DVI4 编码。蓝牙按 320 个采样点分块，首块直接发出，后续合并发送。应用在 Mac 解码并按所选虚拟声卡当前的采样率重采样。与按键或其他蓝牙操作并行时，应用会按需启动同一程序的辅助进程转发加密数据，关闭连接时随之退出。无线网络短暂卡顿时可能听到停顿。Wi-Fi 已建立的加密音频流允许短时间延迟，等待期间仍可以停止。连接断开后不会自行恢复采音。文件同步独立传输原始文件，不经过语音编码。
 
-<img src="images/guide-voice.png" width="680" alt="语音输入指南，显示开关、语音测试框和锁屏提醒">
+<img src="../images/guide-voice.png" width="680" alt="语音输入指南，显示开关、语音测试框和锁屏提醒">
 
 上图使用示例数据。建议将应用放在 `/Applications/E1 Local.app`，后续都从该位置打开。
 
@@ -143,4 +143,4 @@ bench='desktop/macos/target/tests/E1 Resident Check.app/Contents/MacOS/E1Local'
 
 `--bounce` 在每次启动时插入一次 60 毫秒的关闭再打开。`--rapid` 追加两次紧邻的输入，第二次在上一次停止确认期间发出。`--refresh` 在每轮前读取清单。`--warm` 等待已认证连接就绪后再计时。`--recover` 在 `both` 模式下主动释放测试用的按键连接，检查语音能否继续、结束后按键能否重新待命。将 `shortcut` 换成 `both` 可同时保持真实按键连接，此项只接受独立测试配置，按键 4 为 `microphone`，其余为 `none`，无自定义快捷键。不要覆盖自己的配置。`host_pct` 仅统计测试主进程，`total_pct` 同时计入蓝牙辅助进程。单个逻辑核满载按 100% 计。后台输入测试不包含菜单绘制或语音输入软件的识别成本。
 
-[历史验证记录](native-validation.md)列出了已验证的版本和当时仍需人工确认的项目。对开发版和其他语音输入软件，请分别实测键盘与实体按键触发、收音和停止，再记录结果。
+[历史验证记录](../validation/native-validation.md)列出了已验证的版本和当时仍需人工确认的项目。对开发版和其他语音输入软件，请分别实测键盘与实体按键触发、收音和停止，再记录结果。

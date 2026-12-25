@@ -84,11 +84,17 @@ final class Companion {
     @ObservationIgnored private var autoBatch: Set<String> = []
     @ObservationIgnored private var indexReadable = true
     @ObservationIgnored private var lastPreparation = Date.distantPast
+    @ObservationIgnored private var retryPreparationAfter: TimeInterval = 0
+    @ObservationIgnored private var refreshAfterKeys = false
     @ObservationIgnored private var needsUSBCheck = false
     @ObservationIgnored private let defaults: UserDefaults
     @ObservationIgnored private let index: URL
 
-    init(defaults: UserDefaults = .standard, index: URL = SyncBook.defaultPath, watcher: any InputSensor = InputWatcher()) {
+    @ObservationIgnored private let invoke: @MainActor (any Encodable & Sendable) async throws -> Snapshot
+
+    init(defaults: UserDefaults = .standard, index: URL = SyncBook.defaultPath, watcher: any InputSensor = InputWatcher(),
+         invoke: @escaping @MainActor (any Encodable & Sendable) async throws -> Snapshot = { try await Native.call($0) }) {
+        self.invoke = invoke
         self.watcher = watcher
         self.defaults = defaults
         self.index = index
@@ -196,7 +202,7 @@ final class Companion {
             guard !exiting, version == revision else { return }
             if startsInput && suspended { action = ""; return }
             do {
-                let next = try await Native.call(request)
+                let next = try await invoke(request)
                 guard !exiting, version == revision else { return }
                 if startsInput && suspended { action = ""; return }
                 action = ""
@@ -218,6 +224,7 @@ final class Companion {
     func consume(_ next: Snapshot) {
         let before = state
         state = next
+        retryPreparationAfter = ProcessInfo.processInfo.systemUptime + Double(next.microphone.prepareRetryMs ?? 0) / 1000
         if before?.pairing.setupID != next.pairing.setupID || before?.archive.directory != next.archive.directory {
             if before?.pairing.setupID != next.pairing.setupID {
                 clearConnection()
@@ -228,9 +235,11 @@ final class Companion {
                 resident = stored?.forPair(pair) ?? ResidentInput(setupID: pair)
                 keyRecovery = KeyRecovery()
             }
+            refreshAfterKeys = false
             rebuild()
         }
         if let connection = next.connection {
+            refreshAfterKeys = false
             connected = connection.state == "connected" && connection.recordings != nil
             failure = connected ? nil : connection.message
             nextCheck = Date().addingTimeInterval(connected ? 60 : 90)
@@ -407,7 +416,7 @@ final class Companion {
     func stopSpeaking() {
         guard live else { return }
         Task {
-            _ = try? await Native.call(Command("micStop"))
+            _ = try? await invoke(Command("micStop"))
             inputChanged()
         }
     }
@@ -479,7 +488,7 @@ final class Companion {
 #else
                 let demand = MicDemand(active: active)
 #endif
-                _ = try await Native.call(demand)
+                _ = try await invoke(demand)
                 if !suspended && !exiting && generation == demandVersion { inputChanged() }
             } catch {
                 if generation == demandVersion && !suspended && !exiting { message = error.localizedDescription }
@@ -745,6 +754,9 @@ final class Companion {
 
     func foreground() {
         schedule()
+        // Restoring the key lease starts a command synchronously. Keep the
+        // requested list refresh until that command returns, even on failure.
+        if action == "keysOn" && paired && !connected { refreshAfterKeys = true }
         guard !working else { return }
         if paired && (!connected || (lastUpdate?.timeIntervalSinceNow ?? -100) < -45) {
             refresh(automatic: autoSync)
@@ -762,20 +774,37 @@ final class Companion {
 
     private func warm() {
         guard inputsReady, followEnabled, watchAvailable, !keysPrepareAudio, !transferring, paired,
+              ProcessInfo.processInfo.systemUptime >= retryPreparationAfter,
               let mic = state?.microphone, mic.selectedOutputAvailable,
               !working || (mic.owner == .consumer && mic.phase == "stopping" && !mic.error),
               (mic.preparedMs ?? 0) <= 2000, lastPreparation.timeIntervalSinceNow < -3 else { return }
         lastPreparation = Date()
         Task {
             guard followEnabled && !keysPrepareAudio && !suspended && !exiting else { return }
-            _ = try? await Native.call(Command("micPrepare"))
+            _ = try? await invoke(Command("micPrepare"))
         }
+    }
+
+    // The runtime notifies us when preparation finishes. In the meantime
+    // do not issue status/prepare requests that it cannot act on.
+    var standbyPollDelay: TimeInterval {
+        let remaining = retryPreparationAfter - ProcessInfo.processInfo.systemUptime
+        if remaining > 0 { return max(0.25, remaining) }
+        let seconds = Double(state?.microphone.preparedMs ?? 0) / 1000
+        return seconds > 2 ? max(0.25, seconds - 1.9) : 4
     }
 
     private func schedule() {
         timer?.cancel()
         guard !suspended, !exiting, !deleting, action.isEmpty, let state else { return }
         updateWatcher()
+        if refreshAfterKeys && !working {
+            refreshAfterKeys = false
+            if paired && !connected {
+                refresh(automatic: autoSync)
+                return
+            }
+        }
         if reconcileKeys() { return }
         if !inputDirty { warm() }
         let delay: Double
@@ -791,8 +820,7 @@ final class Companion {
         else if followEnabled && !keysPrepareAudio {
             // The runtime signals successful authentication. Wake in time
             // to replace that single-use reservation, not once per frame.
-            let seconds = Double(state.microphone.preparedMs ?? 0) / 1000
-            delay = seconds > 2 ? max(0.25, seconds - 1.9) : 4
+            delay = autoSync ? min(standbyPollDelay, max(1, nextCheck.timeIntervalSinceNow)) : standbyPollDelay
         }
         else if mapping { delay = 15 }
         else if autoSync { delay = max(1, nextCheck.timeIntervalSinceNow) }
@@ -820,7 +848,7 @@ final class Companion {
         }
         inputDirty = false
         do {
-            let next = try await Native.call(Command("status"))
+            let next = try await invoke(Command("status"))
             guard version == revision, !Task.isCancelled else { return }
             consume(next)
         } catch { if version == revision { message = error.localizedDescription } }
@@ -829,6 +857,8 @@ final class Companion {
 
     func sleep() {
         suspended = true
+        refreshAfterKeys = false
+        lastPreparation = .distantPast
         demandVersion &+= 1
         updateWatcher()
         timer?.cancel()
@@ -843,7 +873,7 @@ final class Companion {
         let demand = demandTask
         inputTransition = Task {
             await previous?.value
-            _ = try? await Native.call(Command("suspendInputs"))
+            _ = try? await invoke(Command("suspendInputs"))
             await pending?.value
             await demand?.value
         }
@@ -858,7 +888,7 @@ final class Companion {
             await previous?.value
             guard !exiting, version == inputRevision else { return }
             do {
-                let next = try await Native.call(Command("resumeInputs"))
+                let next = try await invoke(Command("resumeInputs"))
                 guard !exiting, version == inputRevision else { return }
                 suspended = false
                 consume(next)
@@ -882,10 +912,10 @@ final class Companion {
         // The gate rejects new work while USB commits, key releases and audio
         // drains finish. Do not terminate a service update halfway through.
         await deletionTask?.value
-        var latest = try? await Native.call(Command("shutdown"))
+        var latest = try? await invoke(Command("shutdown"))
         while latest?.busy == true || latest?.microphone.active == true || latest?.usb.active == true {
             try? await Task.sleep(for: .milliseconds(120))
-            latest = try? await Native.call(Command("status"))
+            latest = try? await invoke(Command("status"))
         }
         if let latest { state = latest }
 #if DEBUG

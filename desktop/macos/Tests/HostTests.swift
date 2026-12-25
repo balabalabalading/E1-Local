@@ -15,13 +15,14 @@ import AVFoundation
     }
 
     static func fixture(live: Bool, paired: Bool = true, trusted: Bool = true, listening: Bool = false, blocked: Bool = false, list: Bool = true, warm: Bool = false, channel: Bool = true, lastKey: Int? = nil,
-                        settings: KeySettings = .weType, plannedUSB: Bool = false, stopping: Bool = false) throws -> Snapshot {
+                        settings: KeySettings = .weType, plannedUSB: Bool = false, stopping: Bool = false,
+                        retryMs: Int = 0, setupID: String = "sample") throws -> Snapshot {
         // Start with the ABI's real response, replace every user-facing field
         // that could contain private details with deterministic examples.
         let raw = #"{"action":"status"}"#.withCString { e1_call($0) }!
         defer { e1_free(raw) }
         var dict = try JSONSerialization.jsonObject(with: Data(bytes: raw, count: strlen(raw))) as! [String: Any]
-        dict["pairing"] = paired ? ["state":"ready", "message":"设备就绪", "setup_id":"sample"] : ["state":"missing", "message":"尚未配对"]
+        dict["pairing"] = paired ? ["state":"ready", "message":"设备就绪", "setup_id":setupID] : ["state":"missing", "message":"尚未配对"]
         dict["busy"] = live || listening
         dict["bluetoothReady"] = paired
         dict["preference"] = "auto"
@@ -54,6 +55,7 @@ import AVFoundation
         mic["phase"] = stopping ? "stopping" : live ? "running" : "idle"
         mic["prepared"] = (listening || warm) && !live
         mic["preparedMs"] = 0
+        mic["prepareRetryMs"] = retryMs
         mic.removeValue(forKey: "owner")
         mic.removeValue(forKey: "audio")
         if live {
@@ -165,6 +167,70 @@ import AVFoundation
         send(true) // The first observation after wake is only a baseline.
         precondition(changes == [true, false, true])
         print("Local input timing passed")
+    }
+
+    private static func checkWakeRefresh() async throws {
+        let name = "e1-recovery-" + UUID().uuidString
+        let defaults = UserDefaults(suiteName: name)!
+        defer { defaults.removePersistentDomain(forName: name) }
+        let idle = try fixture(live: false, list: false)
+        let cooldown = try fixture(live: false, list: false, retryMs: 15000)
+        let listening = try fixture(live: false, listening: true, list: false)
+        let connected = try fixture(live: false, listening: true)
+        let replacement = try fixture(live: false, list: false, setupID: "replacement")
+        var calls = [String]()
+        let model = Companion(defaults: defaults, index: URL.temporaryDirectory.appendingPathComponent(name),
+                              watcher: FixtureInput()) { request in
+            let action = (request as! Command).action
+            calls.append(action)
+            if action == "keysOn" {
+                return calls.filter({ $0 == "resumeInputs" }).count > 1 ? replacement : listening
+            }
+            if action == "refresh" { return calls.contains("keysOn") ? connected : idle }
+            return idle
+        }
+        func settle() async {
+            let deadline = ContinuousClock.now + .seconds(5)
+            while !model.action.isEmpty && ContinuousClock.now < deadline { await Task.yield() }
+            precondition(model.action.isEmpty)
+        }
+        model.boot()
+        await settle()
+        model.consume(cooldown)
+        precondition((10...15).contains(model.standbyPollDelay))
+        model.setFollow(true)
+        await Task.yield()
+        precondition(!calls.contains("micPrepare"))
+        model.setFollow(false)
+        await settle()
+        model.consume(idle)
+        precondition(model.standbyPollDelay == 4)
+        model.setKeys(true)
+        await settle()
+        precondition(model.mapping)
+        model.sleep()
+        await model.inputTransition?.value
+        calls.removeAll()
+        model.wake()
+        await model.inputTransition?.value
+        await settle()
+        guard calls == ["resumeInputs", "keysOn", "refresh"], model.connected && model.mapping else {
+            print("Wake dropped the file refresh while restoring keys:", calls)
+            exit(53)
+        }
+        model.sleep()
+        await model.inputTransition?.value
+        let offset = calls.count
+        model.wake()
+        await model.inputTransition?.value
+        await settle()
+        guard Array(calls.dropFirst(offset)) == ["resumeInputs", "keysOn"],
+              model.state?.pairing.setupID == "replacement", !model.connected else {
+            print("A pending refresh crossed pairing change", Array(calls.dropFirst(offset)))
+            exit(55)
+        }
+        model.sleep()
+        await model.inputTransition?.value
     }
 
     static func main() async throws {
@@ -454,6 +520,7 @@ import AVFoundation
         power.wake()
         await power.inputTransition?.value
         precondition(!power.suspended && !power.live && !power.mapping && power.action.isEmpty)
+        try await checkWakeRefresh()
         print("Swift model, C ABI, connection, audio and handoff passed")
         if CommandLine.arguments.count == 3, CommandLine.arguments[1] == "--render" {
             try render(in: URL(fileURLWithPath: CommandLine.arguments[2]))

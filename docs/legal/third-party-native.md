@@ -1,6 +1,6 @@
 # 原生 Mac 版第三方声明
 
-E1 Local 自有的 Swift、Rust 和设备服务代码采用 [MIT 许可证](../LICENSE)。依赖、随附的许可原文和上游源码保留原许可。应用不随附搜狗固件、第三方语音输入软件、BlackHole 或语音模型。
+E1 Local 自有的 Swift、Rust 和设备服务代码采用 [MIT 许可证](../../LICENSE)。依赖、随附的许可原文和上游源码保留原许可。应用不随附搜狗固件、第三方语音输入软件、BlackHole 或语音模型。
 
 ## 在安装包中查看
 
@@ -22,4 +22,4 @@ python3.11 desktop/macos/Tools/notices.py "$review/ThirdParty"
 E1_TEST_APP="$PWD/desktop/macos/target/release/E1 Local.app" python3.11 desktop/macos/Tests/test_release.py
 ```
 
-生成器复用 `desktop/app/tools/generate-third-party.py` 中的依赖分类和完整性校验，以及 `desktop/app/third-party/supplemental` 中的上游资料。原生主程序不依赖 Node、Tauri 或 Python 运行环境。
+生成器复用 `tools/third-party/collect_evidence.py` 中的依赖分类和完整性校验，以及 `docs/legal/supplemental` 中的上游资料。原生主程序不依赖 Node、Tauri 或 Python 运行环境。
