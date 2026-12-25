@@ -1069,7 +1069,9 @@ fn lock(path: &Path) -> Result<Lock> {
         f.set_permissions(fs::Permissions::from_mode(0o600))?;
     }
     f.try_lock_exclusive().map_err(|e| {
-        if e.kind() == io::ErrorKind::WouldBlock {
+        if e.kind() == io::ErrorKind::WouldBlock
+            || e.raw_os_error() == fs2::lock_contended_error().raw_os_error()
+        {
             Error::Busy
         } else {
             e.into()

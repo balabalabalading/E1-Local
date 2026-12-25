@@ -1,0 +1,24 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <OutputType>WinExe</OutputType>
+    <TargetFramework>net10.0-windows</TargetFramework>
+    <RuntimeIdentifier>win-x64</RuntimeIdentifier>
+    <PlatformTarget>x64</PlatformTarget>
+    <EnableWindowsTargeting>true</EnableWindowsTargeting>
+    <UseWPF>true</UseWPF>
+    <UseWindowsForms>true</UseWindowsForms>
+    <Nullable>enable</Nullable>
+    <Version>0.2.0</Version>
+    <Product>E1 Local</Product>
+    <TreatWarningsAsErrors>true</TreatWarningsAsErrors>
+    <ApplicationManifest>app.manifest</ApplicationManifest>
+  </PropertyGroup>
+  <ItemGroup>
+    <InternalsVisibleTo Include="Smoke" />
+    <None Include="$(E1Runtime)" Link="e1_runtime.dll" CopyToOutputDirectory="PreserveNewest"
+          CopyToPublishDirectory="PreserveNewest" Condition="'$(E1Runtime)' != ''" />
+  </ItemGroup>
+  <Target Name="CheckRuntime" BeforeTargets="Publish" Condition="!Exists('$(E1Runtime)')">
+    <Error Text="Set E1Runtime to the compiled Windows runtime DLL." />
+  </Target>
+</Project>

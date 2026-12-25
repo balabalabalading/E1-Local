@@ -36,6 +36,10 @@ pub enum AdbStatus {
     Offline,
     WrongDevice,
     MultipleDevices,
+    #[cfg(windows)]
+    InterfaceBlocked,
+    #[cfg(windows)]
+    UsbUnavailable,
     Unavailable,
 }
 
@@ -50,6 +54,10 @@ impl AdbStatus {
             Self::Offline => "已检测到 E1 USB 调试接口，暂未建立连接。请唤醒 E1、重新插拔数据线后重试。",
             Self::WrongDevice => "检测到 USB 调试接口，但无法确认设备是 E1。请检查连接。",
             Self::MultipleDevices => "检测到多台 E1。请只连接要设置的那一台。",
+            #[cfg(windows)]
+            Self::InterfaceBlocked => "无法独占 ADB 接口。请检查访问权限或关闭占用接口的工具。",
+            #[cfg(windows)]
+            Self::UsbUnavailable => "USB 接口不可用。请检查 E1 的 ADB 接口和 WinUSB 驱动。",
             Self::Unavailable => "暂时无法完成 USB 调试检查。请检查 USB 连接和本机权限，退出占用 ADB 的其他工具后重试。",
         }
     }
@@ -75,6 +83,10 @@ impl From<e1_usb::ProbeStatus> for AdbStatus {
             e1_usb::ProbeStatus::AuthorizationRequired => Self::AuthorizationRequired,
             e1_usb::ProbeStatus::Connected => Self::Connected,
             e1_usb::ProbeStatus::Offline => Self::Offline,
+            #[cfg(windows)]
+            e1_usb::ProbeStatus::InterfaceBlocked => Self::InterfaceBlocked,
+            #[cfg(windows)]
+            e1_usb::ProbeStatus::UsbUnavailable => Self::UsbUnavailable,
             e1_usb::ProbeStatus::Unavailable => Self::Unavailable,
         }
     }

@@ -1,0 +1,5 @@
+# Rust embeds these scripts verbatim. They run on the E1, including on Windows installs.
+*.sh text eol=lf
+*.sh.in text eol=lf
+device/service/vendor/e1-wifi-agent-tls-linux-aarch64 binary
+desktop/macos/Resources/usb-guide.mp4 binary

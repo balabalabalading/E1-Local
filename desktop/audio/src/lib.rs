@@ -3,6 +3,8 @@
 //! The pipeline accepts E1 PCM (16 kHz, mono, signed 16-bit little endian).
 //! Creating a pure pipeline never queries or opens an audio device.
 mod output;
+#[cfg(windows)]
+pub use output::matching_capture_endpoint;
 pub use output::{OutputDevice, OutputFormat, OutputSession, enumerate_output_devices};
 
 use rtrb::{Consumer, Producer, RingBuffer};

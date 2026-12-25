@@ -55,6 +55,7 @@ fn failed_job_never_reports_completed_success() {
 
 struct Fixture {
     address: SocketAddr,
+    rejected_reconnect: Arc<AtomicBool>,
     stopped: Arc<AtomicBool>,
     commands: Arc<Mutex<Vec<String>>>,
     worker: Option<thread::JoinHandle<()>>,
@@ -71,9 +72,12 @@ impl Fixture {
         let stopped = Arc::new(AtomicBool::new(false));
         let commands = Arc::new(Mutex::new(Vec::new()));
         let stop = stopped.clone();
+        let rejected_reconnect = Arc::new(AtomicBool::new(false));
+        let rejected = rejected_reconnect.clone();
         let observed = commands.clone();
         let worker = thread::spawn(move || {
             let digest = format!("{:x}", Sha256::digest(&data));
+            let mut retired = false;
             while !stop.load(Ordering::Relaxed) {
                 let (mut socket, _) = match listener.accept() {
                     Ok(value) => value,
@@ -83,6 +87,14 @@ impl Fixture {
                     }
                     Err(error) => panic!("fixture listener: {error}"),
                 };
+                // Reject reconnects explicitly after the simulated disconnect.
+                // Windows may retry a closed TCP port for longer than this
+                // fixture's 400 ms recovery budget before reporting refusal.
+                if retired {
+                    rejected.store(true, Ordering::Release);
+                    drop(socket);
+                    continue;
+                }
                 socket.set_nonblocking(false).unwrap();
                 socket
                     .set_read_timeout(Some(Duration::from_secs(2)))
@@ -111,8 +123,8 @@ impl Fixture {
                     writeln!(socket, "OK {} {digest} {offset}", data.len()).unwrap();
                     if drop_range {
                         socket.write_all(&data[offset..offset + 4]).unwrap();
-                        stop.store(true, Ordering::Release);
-                        break;
+                        retired = true;
+                        continue;
                     }
                     for block in data[offset..].chunks(64 * 1024) {
                         if socket.write_all(block).is_err() {
@@ -129,6 +141,7 @@ impl Fixture {
         });
         Self {
             address,
+            rejected_reconnect,
             stopped,
             commands,
             worker: Some(worker),
@@ -343,6 +356,7 @@ fn batch_retry_resolves_new_address_and_resumes_same_device_and_source_version()
     assert_eq!(manager.snapshot().completed_count, 1);
     assert_eq!(fs::read(directory.path().join("56.mp3")).unwrap(), data);
     assert_eq!(calls.load(Ordering::Relaxed), 1);
+    assert!(first.rejected_reconnect.load(Ordering::Acquire));
     assert!(second
         .commands
         .lock()

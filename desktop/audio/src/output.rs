@@ -120,6 +120,22 @@ fn describe_format(config: &SupportedStreamConfig) -> OutputFormat {
     }
 }
 
+/// Query endpoint descriptions only. No default device, format negotiation,
+/// capture stream or application process is involved.
+#[cfg(windows)]
+pub fn matching_capture_endpoint(matches: impl Fn(&str) -> bool) -> Result<bool> {
+    let host = cpal::default_host();
+    let mut unreadable = None;
+    for device in host.input_devices().map_err(backend)? {
+        match device.description() {
+            Ok(description) if matches(description.name()) => return Ok(true),
+            Ok(_) => {}
+            Err(error) => unreadable = Some(backend(error)),
+        }
+    }
+    unreadable.map_or(Ok(false), Err)
+}
+
 /// Queries output devices only. It never queries a default device or opens a
 /// stream. The application must let the user explicitly select a virtual sink.
 pub fn enumerate_output_devices() -> Result<Vec<OutputDevice>> {
