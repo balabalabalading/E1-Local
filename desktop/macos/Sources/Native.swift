@@ -94,6 +94,7 @@ struct Microphone: Decodable, Sendable {
     let phase, message, remoteStop: String
     let active, error, selectedOutputAvailable, prepared: Bool
     let preparedMs: UInt64?
+    let prepareRetryMs: UInt64?
     let audio: Audio?
     let outputs: [Output]
     let selectedOutputId: String?

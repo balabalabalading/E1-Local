@@ -202,6 +202,7 @@ pub struct MicSnapshot {
     pub phase: &'static str,
     pub prepared: bool,
     pub prepared_ms: u64,
+    pub prepare_retry_ms: u64,
     pub active: bool,
     pub error: bool,
     pub message: String,
@@ -285,6 +286,7 @@ impl MicrophoneManager {
                     local_finished: true,
                     prepared: false,
                     prepared_ms: 0,
+                    prepare_retry_ms: 0,
                     active: false,
                     error: false,
                     message: "刷新音频设备并明确选择虚拟输出后，再主动开始麦克风。".into(),
@@ -336,15 +338,14 @@ impl MicrophoneManager {
             .unwrap_or_else(|e| e.into_inner())
             .snapshot
             .clone();
-        snapshot.prepared_ms = self
-            .standby
-            .lock()
-            .unwrap()
-            .authenticated
-            .as_ref()
-            .map_or(0, |(_, c)| {
-                c.microphone_reservation_left().as_millis() as u64
-            });
+        let standby = self.standby.lock().unwrap();
+        snapshot.prepare_retry_ms = standby.retry_after.map_or(0, |when| {
+            when.saturating_duration_since(std::time::Instant::now())
+                .as_millis() as u64
+        });
+        snapshot.prepared_ms = standby.authenticated.as_ref().map_or(0, |(_, c)| {
+            c.microphone_reservation_left().as_millis() as u64
+        });
         snapshot.prepared = snapshot.prepared_ms > 0;
         snapshot
     }

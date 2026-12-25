@@ -2,9 +2,16 @@ use super::*;
 
 #[cfg(unix)]
 fn capture_fixture(name: &str) -> PathBuf {
-    Path::new(env!("CARGO_MANIFEST_DIR"))
+    let path = Path::new(env!("CARGO_MANIFEST_DIR"))
         .join("tests/fixtures")
-        .join(name)
+        .join(name);
+    // Keep first-launch checks outside the real 800 ms first-sample deadline.
+    // The intentionally stalled capture must still exercise that deadline.
+    if matches!(name, "pcm.sh" | "pcm-open.sh" | "silence.sh") {
+        let check = Command::new(&path).arg("--fixture-check").output().unwrap();
+        assert!(check.status.success() && check.stdout.is_empty(), "{name}");
+    }
+    path
 }
 
 fn args(extra: &[&str]) -> Vec<String> {
@@ -415,13 +422,14 @@ fn plaintext_hello_and_untrusted_tls_cannot_execute_stop() {
     let (address, task, state) = tls_pair(tls_config(), identity);
     let mut raw = TcpStream::connect(address).unwrap();
     raw.set_read_timeout(Some(Duration::from_secs(2))).unwrap();
-    write!(
-        raw,
+    // The TLS listener may close as soon as it sees the first plaintext
+    // bytes. Format the entire fixture before writing to the socket.
+    let request = format!(
         "HELLO2 {}\nAUTH {}\nSTOP\n",
         "01".repeat(32),
         protocol_tests::TOKEN
-    )
-    .unwrap();
+    );
+    raw.write_all(request.as_bytes()).unwrap();
     raw.shutdown(std::net::Shutdown::Write).unwrap();
     let mut response = Vec::new();
     let _ = raw.read_to_end(&mut response);

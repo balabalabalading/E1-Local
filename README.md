@@ -10,7 +10,7 @@ E1 Local 是一款常驻菜单栏的 macOS 应用，可通过蓝牙直连或局�
 
 可在 [GitHub Releases](https://github.com/balabalabalading/E1-Local/releases) 的版本附件中选择 Apple Silicon 的 `.dmg`。打开镜像，将 E1 Local 拖入「应用程序」。
 
-当前 `0.2.0-beta.2`（构建 8）已通过 Developer ID 签名与 Apple 公证，可[直接下载预发布包](https://github.com/balabalabalading/E1-Local/releases/tag/v0.2.0-beta.2)。开发者可以[从源码构建应用](docs/native-macos.md#本地构建)。下文说明和示例截图对应开发版。已发布的构建 8 仍只跟随微信输入法收音。独立仓库包含原生 Mac 应用的构建入口，无需本机父目录中的历史原型。
+当前 `0.2.0-beta.2`（构建 8）已通过 Developer ID 签名与 Apple 公证，可[直接下载预发布包](https://github.com/balabalabalading/E1-Local/releases/tag/v0.2.0-beta.2)。开发者可以[从源码构建应用](docs/development/native-macos.md#本地构建)。下文说明和示例截图对应开发版。已发布的构建 8 仍只跟随微信输入法收音。独立仓库包含原生 Mac 应用的构建入口，无需本机父目录中的历史原型。
 
 ## 首次连接
 
@@ -28,7 +28,7 @@ E1 Local 是一款常驻菜单栏的 macOS 应用，可通过蓝牙直连或局�
 
 蓝牙直连无需共同局域网。批量传输建议让 Mac 和 E1 接入可互访的同一个 Wi-Fi。在「设置 → 文件与同步」选择 Mac 或外接磁盘上的目录，在「录音库」选中录音并同步。同步会校验副本并保留 E1 原件。「自动同步新录音」默认关闭，开启后只处理此后完成的录音。外接盘离线时暂停写入，重新接入原盘后再试。
 
-在录音库中选中单条已同步录音，可将 Mac 副本移到废纸篓。E1 原件会保留，原件仍在时可手动重新同步。详见[同步与删除](docs/native-macos.md#同步与删除)。
+在录音库中选中单条已同步录音，可将 Mac 副本移到废纸篓。E1 原件会保留，原件仍在时可手动重新同步。详见[同步与删除](docs/development/native-macos.md#同步与删除)。
 
 <img src="docs/images/guide-files.png" width="680" alt="文件同步指南，介绍保存位置、导入已有录音和自动同步">
 
@@ -49,8 +49,8 @@ E1 Local 是一款常驻菜单栏的 macOS 应用，可通过蓝牙直连或局�
 
 ## 数据与卸载
 
-E1 Local 不会把实时音频另存为录音，也不会自动切换 macOS 默认音频设备。只移除 Mac 应用不会卸载录音笔上的设备服务。要移除设备服务，请先保留配对资料，再按维护说明操作。报告问题时请勿附带录音、设备标识、配对文件或日志原件。[维护与恢复](docs/native-macos.md#维护与恢复)
+E1 Local 不会把实时音频另存为录音，也不会自动切换 macOS 默认音频设备。只移除 Mac 应用不会卸载录音笔上的设备服务。要移除设备服务，请先保留配对资料，再按维护说明操作。报告问题时请勿附带录音、设备标识、配对文件或日志原件。[维护与恢复](docs/development/native-macos.md#维护与恢复)
 
-[完整使用与构建说明](docs/native-macos.md) · [验证记录](docs/native-validation.md) · [贡献指南](CONTRIBUTING.md) · [安全报告](SECURITY.md) · [变更记录](CHANGELOG.md)
+[文档索引](docs/README.md) · [完整使用与构建说明](docs/development/native-macos.md) · [验证记录](docs/validation/native-validation.md) · [贡献指南](CONTRIBUTING.md) · [安全报告](SECURITY.md) · [变更记录](CHANGELOG.md)
 
-© 2026 huuuuuuho。项目自有代码采用 [MIT 许可证](LICENSE)。[第三方声明](docs/third-party-native.md)随应用提供。
+© 2026 huuuuuuho。项目自有代码采用 [MIT 许可证](LICENSE)。[第三方声明](docs/legal/third-party-native.md)随应用提供。

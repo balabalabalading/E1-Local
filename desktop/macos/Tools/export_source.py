@@ -16,18 +16,18 @@ VIDEO_HASH = '28c8cd8414407bf7697f854263322023fbef211287bc9df4317b254e9725f07e'
 BUG_TEMPLATES = {'.github/ISSUE_TEMPLATE/bug_report.yml', '.github/ISSUE_TEMPLATE/bug_report.md'}
 DOCUMENTS = {
     VIDEO,
-    'README.md', 'LICENSE', 'CONTRIBUTING.md', 'CHANGELOG.md', 'SECURITY.md', '.gitignore',
+    'README.md', 'docs/README.md', 'docs/validation/udp-diagnostic.md', 'LICENSE', 'CONTRIBUTING.md', 'CHANGELOG.md', 'SECURITY.md', '.gitignore',
     '.github/ISSUE_TEMPLATE/feature_request.md',
-    '.github/workflows/native-macos.yml', 'docs/native-macos.md', 'docs/native-validation.md',
-    'docs/third-party-native.md', 'docs/images/menu.png', 'docs/images/guide-connect.png', 'docs/images/guide-files.png',
+    '.github/workflows/native-macos.yml', 'docs/development/native-macos.md', 'docs/validation/native-validation.md',
+    'docs/legal/third-party-native.md', 'docs/images/menu.png', 'docs/images/guide-connect.png', 'docs/images/guide-files.png',
     'docs/images/guide-voice.png', 'docs/images/permissions.png', 'desktop/macos/GettingStarted.txt',
     'desktop/macos/ThirdParty/objc2-MIT.txt', 'desktop/macos/ThirdParty/musl-COPYRIGHT',
-    'desktop/app/tools/generate-third-party.py', 'desktop/app/third-party/supplemental/manifest.json',
+    'tools/third-party/collect_evidence.py', 'docs/legal/supplemental/manifest.json',
 }
 MODULES = ('desktop/audio/', 'desktop/core/', 'desktop/macos/', 'desktop/microphone/',
            'desktop/runtime/', 'desktop/service/', 'desktop/transfer/', 'desktop/usb/',
            'device/e1_wifi_agent/', 'device/service/', 'shared/pairing/', 'shared/tls/', 'shared/voice/')
-SUPPLEMENTS = 'desktop/app/third-party/supplemental/texts/'
+SUPPLEMENTS = 'docs/legal/supplemental/texts/'
 LINK = re.compile(r"""(?:\]\(|\bsrc=["'])([^"')\s]+)""")
 PRIVATE = re.compile(rb"/" rb"""Users/[^/\s'"<>]+/|-----BEGIN (?:[A-Z ]+ )?PRIVATE KEY-----|github_pat_[A-Za-z0-9_]{64,}""")
 

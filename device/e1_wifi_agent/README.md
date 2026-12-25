@@ -6,7 +6,7 @@ The executable retains the historical name `e1-wifi-agent`. A persistent TLS ser
 
 The native client uses `PREPARE_MIC` to reserve an authenticated connection without starting the recorder. `MIC` starts PCM capture over Wi-Fi and `MIC_DVI4` sends compact mono audio on the direct link. Both stop explicitly with `MIC_STOP`. File transfers are byte-for-byte originals. A separate `KEYS` connection temporarily routes side buttons to the Mac while the user enables the feature.
 
-See the [native Mac guide](../../docs/native-macos.md) for setup, recovery and the local cross-build from macOS. See the [hardware results](../../docs/native-validation.md) for current coverage. The older TCP deployment notes below describe earlier versions.
+See the [native Mac guide](../../docs/development/native-macos.md) for setup, recovery and the local cross-build from macOS. See the [hardware results](../../docs/validation/native-validation.md) for current coverage. The older TCP deployment notes below describe earlier versions.
 
 ## Optional status and time correction
 
