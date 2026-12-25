@@ -15,6 +15,7 @@ VIDEO = 'desktop/macos/Resources/usb-guide.mp4'
 VIDEO_HASH = '28c8cd8414407bf7697f854263322023fbef211287bc9df4317b254e9725f07e'
 BUG_TEMPLATES = {'.github/ISSUE_TEMPLATE/bug_report.yml', '.github/ISSUE_TEMPLATE/bug_report.md'}
 DOCUMENTS = {
+    'desktop/macos/Tools/Installer/Package.resolved', 'desktop/macos/Tools/Installer/THIRD-PARTY.md',
     VIDEO,
     'README.md', 'docs/README.md', 'docs/validation/udp-diagnostic.md', 'LICENSE', 'CONTRIBUTING.md', 'CHANGELOG.md', 'SECURITY.md', '.gitignore',
     '.github/ISSUE_TEMPLATE/feature_request.md',

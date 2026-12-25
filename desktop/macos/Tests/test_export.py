@@ -26,6 +26,13 @@ class Export(unittest.TestCase):
                      'device/service/vendor/extra', 'desktop/runtime/wifi-session.json'):
             self.assertFalse(selected(name), name)
 
+    def test_layout_helper_and_only_its_lockfile_are_exported(self):
+        selected = self.ops['selected']
+        for file in ('Package.swift', 'Package.resolved', 'Sources/Layout/main.swift', 'THIRD-PARTY.md'):
+            self.assertTrue(selected('desktop/macos/Tools/Installer/' + file), file)
+        self.assertFalse(selected('desktop/macos/Tools/Package.resolved'))
+        self.assertFalse(selected('desktop/macos/Tools/Installer/.build/checkout/File.swift'))
+
     def test_export_does_not_copy_metadata_or_symlinks(self):
         validate = self.ops['validate']
         for path, mode, data in (
