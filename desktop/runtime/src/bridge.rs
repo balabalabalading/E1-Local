@@ -128,6 +128,10 @@ enum Request {
         toggle: keymap::Shortcut,
         hold: keymap::Shortcut,
         stop: keymap::Shortcut,
+        #[serde(rename = "volumeUp")]
+        volume_up: Option<keymap::Shortcut>,
+        #[serde(rename = "volumeDown")]
+        volume_down: Option<keymap::Shortcut>,
     },
     KeysOn,
     KeysOff,
@@ -275,9 +279,15 @@ impl Runtime {
                     );
                 }
             }
-            SetVoiceShortcuts { toggle, hold, stop } => {
-                self.keys.set_voice_shortcuts(toggle, hold, stop)?
-            }
+            SetVoiceShortcuts {
+                toggle,
+                hold,
+                stop,
+                volume_up,
+                volume_down,
+            } => self
+                .keys
+                .set_voice_shortcuts(toggle, hold, stop, volume_up, volume_down)?,
             KeysOn => {
                 self.keys.enable()?;
             }

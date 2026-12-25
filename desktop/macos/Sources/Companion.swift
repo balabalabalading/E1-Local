@@ -346,15 +346,16 @@ final class Companion {
     }
     var receivedKeyDetail: String? {
         guard keysEnabled, state?.keys.listening == true, let code = state?.keys.lastKey else { return nil }
-        return VoiceShortcutAction(rawValue: String(code))?.button ?? "其他 E1 按键（未映射）"
+        guard let button = VoiceShortcutAction(rawValue: String(code)) else { return "其他 E1 按键（未映射）" }
+        return state?.keys.settings.shortcuts[button.rawValue] == nil ? button.button + "（未映射）" : button.button
     }
 
-    func setVoiceShortcuts(toggle: Shortcut, hold: Shortcut, stop: Shortcut) {
+    func setVoiceShortcuts(_ mappings: VoiceShortcutMappings) {
         guard action.isEmpty, !deleting, !suspended, !exiting, state?.usb.active != true else {
             message = "当前操作尚未结束，快捷键未保存。"
             return
         }
-        let request = SetVoiceShortcuts(toggle: toggle, hold: hold, stop: stop)
+        let request = SetVoiceShortcuts(mappings: mappings)
         message = nil
         result = nil
         start(request, name: request.action) { [weak self] _ in

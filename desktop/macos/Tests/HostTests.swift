@@ -365,13 +365,18 @@ import AVFoundation
         buttonOnly.consume(try fixture(live: false, listening: true, channel: false, lastKey: Int(stopCode)))
         precondition(buttonOnly.receivedKeyDetail == "STOP 键")
         buttonOnly.consume(try fixture(live: false, listening: true, channel: false, lastKey: 5))
-        precondition(buttonOnly.receivedKeyDetail?.contains("未映射") == true)
+        precondition(buttonOnly.receivedKeyDetail == "音量加键（未映射）")
+        var side = KeySettings.weType
+        side.shortcuts["6"] = Shortcut(key: 111, modifiers: [])
+        side.bindings["6"] = "shortcut"
+        buttonOnly.consume(try fixture(live: false, listening: true, channel: false, lastKey: 6, settings: side))
+        precondition(buttonOnly.receivedKeyDetail == "音量减键")
         buttonOnly.consume(try fixture(live: false, channel: false))
         precondition(buttonOnly.receivedKeyDetail == nil && !buttonOnly.canTryVoice)
         buttonOnly.setKeys(false)
         precondition(preset.bindings.filter { $0.value == "shortcut" }.keys.sorted() == ["2", "4", stopCode].sorted())
         let mappings = VoiceShortcutMappings.defaults
-        let payload = try JSONEncoder().encode(SetVoiceShortcuts(toggle: mappings.toggle, hold: mappings.hold, stop: mappings.stop))
+        let payload = try JSONEncoder().encode(SetVoiceShortcuts(mappings: mappings))
         let mappingRequest = try JSONSerialization.jsonObject(with: payload) as! [String: Any]
         precondition(mappingRequest["action"] as? String == "setVoiceShortcuts")
         precondition((mappingRequest["toggle"] as? [String:Any])?["key"] as? Int == 9)

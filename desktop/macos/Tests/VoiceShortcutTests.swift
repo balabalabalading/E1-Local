@@ -1,3 +1,5 @@
+import Foundation
+
 @MainActor func testVoiceShortcuts() {
     let defaults = VoiceShortcutMappings.defaults
     let returnKey = Shortcut(key: 36, modifiers: [])
@@ -47,7 +49,18 @@
     precondition(defaults.replacing(.hold, with: returnKey).conflicts)
     let reboundStop = defaults.replacing(.stop, with: Shortcut(key: 111, modifiers: []))
     precondition(reboundStop.toggle == defaults.toggle && reboundStop.hold == defaults.hold)
-    precondition(reboundStop[.stop].voiceLabel == "F12")
+    precondition(reboundStop[.stop]?.voiceLabel == "F12")
+    precondition(defaults[.volumeUp] == nil && defaults[.volumeDown] == nil)
+    let sideKeys = VoiceShortcutMappings(shortcuts: ["5": leftCommandV, "6": returnKey])
+    precondition(sideKeys.volumeUp == leftCommandV && sideKeys.volumeDown == returnKey && sideKeys.conflicts)
+    let upOnly = sideKeys.replacing(.volumeDown, with: nil)
+    precondition(!upOnly.conflicts && upOnly.replacing(.volumeUp, with: nil) == defaults)
+    precondition(upOnly.replacing(.volumeDown, with: rightCommandV).conflicts)
+    let changed = upOnly.replacing(.stop, with: Shortcut(key: 111, modifiers: []))
+    precondition(changed.volumeUp == leftCommandV && changed.volumeDown == nil)
+    let encoded = try! JSONEncoder().encode(SetVoiceShortcuts(mappings: changed))
+    let request = try! JSONSerialization.jsonObject(with: encoded) as! [String: Any]
+    precondition((request["volumeUp"] as? [String: Any])?["key"] as? Int == 9 && request["volumeDown"] == nil)
     for action in [VoiceShortcutAction.toggle, .hold] {
         let rebound = reboundStop.replacing(action, with: returnKey)
         precondition(!rebound.conflicts && rebound[action] == returnKey && rebound.stop == reboundStop.stop)
