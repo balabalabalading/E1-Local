@@ -18,7 +18,12 @@ class AgentLifecycleTest(unittest.TestCase):
         for name in ['token','enabled','install.json','database']:
             (self.root/name).write_text(TOKEN if name=='token' else 'owned')
         self.arecord = self.root/'fake-arecord'
-        self.arecord.write_text('#!/bin/sh\necho "$$" > "$(dirname "$0")/capture.pid"\nexec /usr/bin/yes 0\n')
+        self.arecord.write_text(
+            '#!/bin/sh\n'
+            'if [ "$1" = "--fixture-check" ]; then exit 0; fi\n'
+            'echo "$$" > "$(dirname "$0")/capture.pid"\n'
+            'exec /usr/bin/yes 0\n'
+        )
         self.arecord.chmod(0o700)
         with socket.socket() as s:
             s.bind(('127.0.0.1',0));self.port=s.getsockname()[1]
@@ -54,6 +59,9 @@ class AgentLifecycleTest(unittest.TestCase):
         self.assertFalse((self.root/'enabled').exists())
         for name in ['token','install.json','database']:self.assertTrue((self.root/name).exists())
     def test_sigterm_closes_active_capture_and_keeps_enable_marker(self):
+        # First execution of a newly generated script can take longer than
+        # the device's first-sample deadline. Prepare only the mock here.
+        subprocess.run([self.arecord, '--fixture-check'], check=True, timeout=5)
         s=self.command('MIC');self.assertEqual(self.line(s),b'OK PCM S16_LE 16000 1\n')
         self.assertTrue(s.recv(64));pid=int((self.root/'capture.pid').read_text())
         self.process.send_signal(signal.SIGTERM);self.process.wait(timeout=4)

@@ -31,4 +31,4 @@ with the original remapping arguments and a fresh build directory. Changing
 the checkout path can change the compiler's metadata hash even with remapped
 strings. Do not replace the payload merely to match a different local build.
 
-See [native validation](../../../docs/native-validation.md) for test scope and limitations.
+See [native validation](../../../docs/validation/native-validation.md) for test scope and limitations.

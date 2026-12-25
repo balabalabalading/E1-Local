@@ -66,4 +66,4 @@ cargo clippy --locked --manifest-path desktop/audio/Cargo.toml --all-targets -- 
 cargo fmt --manifest-path desktop/audio/Cargo.toml --check
 ```
 
-The tests use synthetic PCM, the bounded ring and producer and consumer threads. They never open a device or play sound. For actual macOS device measurements and remaining limitations see [validation notes](../../docs/native-validation.md).
+The tests use synthetic PCM, the bounded ring and producer and consumer threads. They never open a device or play sound. For actual macOS device measurements and remaining limitations see [validation notes](../../docs/validation/native-validation.md).

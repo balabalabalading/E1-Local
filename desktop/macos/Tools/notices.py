@@ -11,7 +11,7 @@ import tomllib
 from pathlib import Path
 
 repo = Path(__file__).resolve().parents[3]
-tools = runpy.run_path(str(repo / 'desktop/app/tools/generate-third-party.py'))
+tools = runpy.run_path(str(repo / 'tools/third-party/collect_evidence.py'))
 
 
 def collect(folder, target, output):
@@ -25,7 +25,7 @@ def collect(folder, target, output):
     roles = tools['classify'](data)
     candidates = {tools['package_key'](p) for p in data['packages']
                   if 'runtime-candidate' in roles.get(p['id'], ())}
-    src = repo / 'desktop/app/third-party/supplemental'
+    src = repo / 'docs/legal/supplemental'
     manifest = json.loads((src / 'manifest.json').read_text())
     entries = [e for e in manifest['entries'] if e['package'] in candidates]
     subset = output / 'supplemental' / target
