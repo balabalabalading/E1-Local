@@ -8,6 +8,12 @@ The native client uses `PREPARE_MIC` to reserve an authenticated connection with
 
 See the [native Mac guide](../../docs/development/native-macos.md) for setup, recovery and the local cross-build from macOS. See the [hardware results](../../docs/validation/native-validation.md) for current coverage. The older TCP deployment notes below describe earlier versions.
 
+## Optional status and time correction
+
+On an authenticated TLS list, `availableBytes` is the space available on the mounted recording medium. Only the persistent E1 service advertises `clockUnixSeconds`. A missing field does not imply zero. Older clients may ignore these fields.
+
+A paired, explicitly enabled client can send `CLOCK <observed> <target>` in Unix seconds. The server requires a recent observation, idle capture, and a correction between 5 and 86,400 seconds. It retains one in-memory receipt (`clockUndo`) for up to 30 minutes. `CLOCK_UNDO <observed> <receipt>` restores the previous offset once, provided the service has not restarted and the clock has not otherwise changed. A success echoes the verb and second argument. The client does not replay a write after a lost response. Tests use a simulated setter.
+
 ## Device titles (historical snapshot, 2026-10-28)
 
 `LIST.filename` now uses the recording index's `titleName`, retaining the audio

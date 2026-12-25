@@ -171,6 +171,25 @@ pub struct RecordingList {
     pub bluetooth_address: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub battery: Option<u8>,
+    #[serde(
+        default,
+        rename = "availableBytes",
+        deserialize_with = "available_bytes",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub available_bytes: Option<u64>,
+    #[serde(default, rename = "clockUnixSeconds", skip_serializing)]
+    pub clock_unix_seconds: Option<u64>,
+    #[serde(default, rename = "clockUndo", skip_serializing_if = "Option::is_none")]
+    pub clock_undo: Option<u64>,
+}
+
+fn available_bytes<'de, D: serde::Deserializer<'de>>(
+    d: D,
+) -> std::result::Result<Option<u64>, D::Error> {
+    Ok(serde_json::Value::deserialize(d)?
+        .as_u64()
+        .filter(|v| *v <= (1 << 50)))
 }
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct RecordingStat {
@@ -344,6 +363,39 @@ impl Client {
             return Err(Error::Protocol("invalid recording metadata"));
         }
         Ok(list)
+    }
+    /// Send a single clock change over the same paired TLS transport as LIST.
+    /// Recheck permission after authentication, before writing any command.
+    pub fn change_clock(
+        &self,
+        observed: u64,
+        requested: u64,
+        undo: bool,
+        permitted: impl FnOnce() -> bool,
+    ) -> Result<()> {
+        if !self.is_secure()
+            || ![observed, requested]
+                .into_iter()
+                .all(|t| (1_577_836_800..4_102_444_800).contains(&t))
+            || (!undo && !(5..=86400).contains(&observed.abs_diff(requested)))
+        {
+            return Err(Error::InvalidInput("invalid clock change"));
+        }
+        let verb = if undo { "CLOCK_UNDO" } else { "CLOCK" };
+        let socket = self.authenticate_request()?;
+        if !permitted() {
+            return Err(Error::InvalidInput("stale clock change"));
+        }
+        let (_, payload) = self.send_once(
+            socket,
+            &format!("{verb} {observed} {requested}"),
+            &mut false,
+            self.timeout,
+        )?;
+        if payload != format!("{verb} {requested}") {
+            return Err(Error::Protocol("unexpected clock receipt"));
+        }
+        Ok(())
     }
     pub fn stat(&self, id: u64) -> Result<RecordingStat> {
         validate_id(id)?;

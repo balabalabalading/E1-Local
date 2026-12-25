@@ -37,10 +37,14 @@ struct Listing: Decodable, Sendable {
     let items: [Recording]
     let battery: Int?
     let trashSupported: Bool?
+    var availableBytes: UInt64? = nil
+    var clockUndo: UInt64? = nil
 }
 struct Connection: Decodable, Sendable {
     let state, message: String
     let recordings: Listing?
+    var clockMessage: String? = nil
+    var clockOutOfRange: Bool? = nil
 }
 struct Pairing: Decodable, Sendable {
     let state, message: String
@@ -175,8 +179,13 @@ struct NativeFailure: LocalizedError, Decodable, Sendable {
         self.requiresTrashRefresh = requiresTrashRefresh
     }
 }
+struct ClockRequest: Encodable, Sendable {
+    let setupID: String
+    var undo: UInt64? = nil
+}
 struct Command: Encodable, Sendable {
     let action: String
+    var clock: ClockRequest?
     var preference: Route?
     var ids: [UInt64]?
     var id: UInt64?

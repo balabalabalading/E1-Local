@@ -1,5 +1,6 @@
 import SwiftUI
 import AVFoundation
+import CryptoKit
 
 @main @MainActor enum HostTests {
     private static let suite = "e1-host-tests-" + UUID().uuidString
@@ -41,7 +42,8 @@ import AVFoundation
         ]
         if paired && list {
             dict["connection"] = ["state":"connected", "message":"已验证",
-                                  "recordings":["items":try JSONSerialization.jsonObject(with: JSONEncoder().encode(entries)), "battery":83]]
+                                  "recordings":["items":try JSONSerialization.jsonObject(with: JSONEncoder().encode(entries)),
+                                                "battery":83, "availableBytes":12_500_000_000]]
         }
         var mic = dict["microphone"] as! [String: Any]
         mic["outputs"] = [["name":"BlackHole 2ch", "id":"test-only", "format":"48000 Hz · 2 声道 · f32", "supported":true]]
@@ -90,6 +92,80 @@ import AVFoundation
                            "directory": "/Music/E1", "message": "", "currentFilename": "", "state": "idle",
                            "copied": 0, "total": 0, "files": []] as [String: Any]
         return try JSONDecoder().decode(Snapshot.self, from: JSONSerialization.data(withJSONObject: dict))
+    }
+
+    private static func checkRecordingDrop() async throws {
+        let manager = FileManager.default
+        let root = URL.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        let out = root.appendingPathComponent("drop", isDirectory: true)
+        try manager.createDirectory(at: out, withIntermediateDirectories: true)
+        defer { try? manager.removeItem(at: root) }
+        let index = root.appendingPathComponent("index")
+        let scope = Destination(pair: "sample", directory: root.path)
+        var book = SyncBook()
+        book.recordingDrop = try RecordingDrop(source: scope, folder: out)
+        book.clockSetupID = scope.pair
+        try book.save(to: index)
+        let source = root.appendingPathComponent("example.mp3")
+        let target = out.appendingPathComponent("example.mp3")
+        let bytes = Data(repeating: 0x51, count: 424500)
+        try bytes.write(to: source)
+        let digest = SHA256.hash(data: bytes).map { String(format: "%02x", $0) }.joined()
+        let base = try fixture(live: false)
+        let file = FinishedFile(id: 3, path: source.path, sha256: digest, imported: true)
+        func sample(run: UInt64, preview: Bool, pair: String = "sample", online: Bool = true) -> Snapshot {
+            let archive = Archive(runId: run, active: false, preview: preview, canRetry: false,
+                                  completedCount: 1, totalCount: 1, attempt: 1, directory: root.path,
+                                  message: "", currentFilename: "", state: "complete", copied: 0, total: 0, files: [file])
+            let original = base.connection!.recordings!
+            let list = pair == scope.pair ? original : Listing(items: original.items, battery: nil, trashSupported: nil)
+            return Snapshot(pairing: Pairing(state: "ready", message: "", setupID: pair),
+                            connection: Connection(state: online ? "connected" : "disconnected",
+                                                   message: "", recordings: online ? list : nil),
+                            preference: base.preference, bluetoothReady: base.bluetoothReady, busy: false,
+                            link: base.link, fileLink: base.fileLink, micLink: nil, archive: archive,
+                            microphone: base.microphone, keys: base.keys, usb: base.usb)
+        }
+        var calls = [String]()
+        let refreshed = sample(run: 2, preview: false)
+        let model = Companion(defaults: preferences, index: index, watcher: FixtureInput()) { command in
+            calls.append((command as! Command).action)
+            return refreshed
+        }
+        model.consume(sample(run: 1, preview: true))
+        precondition(model.clockRequest?.setupID == scope.pair && model.dropFolder != nil)
+        precondition(model.connected && model.refreshCommand().clock?.setupID == scope.pair,
+                     "Reauthentication after a silent disconnect must recheck clock consent")
+        precondition(model.deliveryTask == nil && !manager.fileExists(atPath: target.path))
+        try Data([0x20]).write(to: target)
+        model.consume(sample(run: 2, preview: false))
+        await model.deliveryTask?.value
+        precondition(model.canRetryDrop && model.saved[3] != nil && model.result != nil)
+        try manager.removeItem(at: target)
+        model.retryDrop()
+        // The copy completion cannot run on the main actor until we yield.
+        // Model a disconnected foreground request while delivery owns the gate.
+        model.consume(sample(run: 2, preview: false, online: false))
+        precondition(model.delivering && !model.connected && !model.autoSync && !model.keysEnabled)
+        model.foreground()
+        model.foreground()
+        precondition(calls.isEmpty && model.action.isEmpty)
+        await model.deliveryTask?.value
+        let deadline = ContinuousClock.now + .seconds(3)
+        while !model.action.isEmpty && ContinuousClock.now < deadline { await Task.yield() }
+        guard calls == ["refresh"], model.connected, model.battery != nil else {
+            print("Foreground refresh lost or repeated after delivery", calls)
+            exit(54)
+        }
+        let received = try Data(contentsOf: target)
+        precondition(received == bytes && !model.canRetryDrop)
+        model.consume(sample(run: 2, preview: false, pair: "other"))
+        precondition(model.battery == nil && model.storageDetail == nil)
+        precondition(model.clockRequest == nil && model.dropFolder == nil)
+        precondition(model.refreshCommand().clock == nil)
+        let request = try JSONSerialization.jsonObject(with: JSONEncoder().encode(Command("refresh"))) as! [String: Any]
+        precondition(request["clock"] == nil)
+        print("Recording drop scope, preview isolation, retry and legacy telemetry passed")
     }
 
     // Observe delivery rather than sampling main-actor state after a sleep.
@@ -251,6 +327,7 @@ import AVFoundation
         let restored = try JSONDecoder().decode(ResidentInput.self,from:JSONEncoder().encode(options))
         precondition(restored.forPair("sample") == options)
         precondition(!restored.forPair("other").keys && restored.forPair("other").output == nil)
+        try await checkRecordingDrop()
         await checkInputRequestEvents()
         print("Input request events passed")
 #if !E1_CI
@@ -302,6 +379,8 @@ import AVFoundation
         model.consume(idle)
         precondition(model.paired && model.connected && !model.live && !model.mapping)
         precondition(model.pending == [3,2] && model.available.count == 2 && model.battery == 83)
+        precondition(model.availableBytes == 12_500_000_000 && model.storageDetail != nil)
+        precondition(!model.autoClock && model.clockRequest == nil && model.dropFolder == nil)
         precondition(model.phase == "蓝牙直连")
         model.openSettings = { pane = $0 }
         model.openLibrary = { libraries += 1 }
@@ -393,6 +472,7 @@ import AVFoundation
         precondition(model.fileRoute == "蓝牙直连" && model.inputRoute == "Wi-Fi")
         model.consume(try fixture(live: false, paired: false))
         precondition(!model.connected && !model.paired && model.recordings.isEmpty && model.battery == nil)
+        precondition(model.availableBytes == nil && model.storageDetail == nil)
         try checkPresentationStates()
         // A Data slice can retain the entire stream behind an empty range.
         // Exercise sustained voice packets, partial writes and backpressure.
@@ -663,7 +743,7 @@ import AVFoundation
             }
             let bounds = host.bounds
             precondition(bounds.width > 0 && bounds.height > 0 && bounds.height < 1200)
-            if ["menu", "voice", "onboarding", "menu-reconnect"].contains(name) {
+            if ["menu", "voice", "onboarding", "menu-reconnect", "menu-clock"].contains(name) {
                 precondition(bounds.width == HostLayout.menuWidth)
             }
             if name.hasPrefix("guide-") { precondition(bounds.size == HostLayout.guide) }
@@ -711,6 +791,48 @@ import AVFoundation
             try output(MenuPanel(model: m).background(Color(nsColor: .windowBackgroundColor)), name, dark: live)
         }
         preferences.removeObject(forKey: "residentInput")
+        let clockIndex = URL.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: clockIndex) }
+        var clockBook = SyncBook()
+        clockBook.clockSetupID = "sample"
+        try clockBook.save(to: clockIndex)
+        let clock = Companion(defaults: preferences, index: clockIndex, watcher: FixtureInput())
+        let base = try fixture(live: false)
+        let warning = try JSONDecoder().decode(Connection.self, from: Data(#"""
+        {"state":"connected","message":"","recordings":{"items":[],"battery":83,"availableBytes":12500000000},
+         "clockMessage":"E1 时间偏快，与 Mac 相差超过 24 小时。\n已跳过自动校时，录音前请核对时间。","clockOutOfRange":true}
+        """#.utf8))
+        func warned(_ pair: String) -> Snapshot {
+            Snapshot(pairing: Pairing(state: "ready", message: "", setupID: pair), connection: warning,
+                     preference: base.preference, bluetoothReady: true, busy: false,
+                     link: base.link, fileLink: base.fileLink, micLink: nil, archive: base.archive,
+                     microphone: base.microphone, keys: base.keys, usb: base.usb)
+        }
+        let sample = warned("sample")
+        clock.consume(sample)
+        precondition(clock.autoClock && clock.clockWarning == warning.clockMessage)
+        clock.consume(base)
+        precondition(clock.clockWarning == nil)
+        clock.consume(sample)
+        clock.consume(try fixture(live: false, paired: false))
+        precondition(!clock.connected && clock.clockWarning == nil)
+        clock.consume(warned("other"))
+        guard !clock.autoClock, clock.clockWarning == nil, clock.clockMessage == nil else {
+            print("Clock warning carried across devices")
+            exit(57)
+        }
+        clock.consume(sample)
+        precondition(clock.clockWarning != nil)
+        let withWarning = NSHostingView(rootView: MenuPanel(model: clock)).fittingSize
+        try output(MenuPanel(model: clock).background(Color(nsColor: .windowBackgroundColor)), "menu-clock")
+        clock.setAutoClock(false)
+        clock.consume(sample)
+        precondition(clock.clockWarning == nil && clock.clockMessage == nil)
+        let withoutWarning = NSHostingView(rootView: MenuPanel(model: clock)).fittingSize
+        guard withWarning.height > withoutWarning.height else {
+            print("Clock range warning missing from the connected menu", withWarning, withoutWarning)
+            exit(56)
+        }
         let model = host()
         model.consume(try fixture(live: false))
         for page in GuidePage.allCases {
