@@ -8,6 +8,7 @@ using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Media;
 using System.Windows.Media.Imaging;
+using System.Windows.Threading;
 using E1Local;
 
 internal static class Smoke
@@ -90,9 +91,18 @@ internal static class Smoke
                 {
                     home.Pages.SelectedItem = page;
                     home.UpdateLayout();
+                    if (page == home.LibraryTab) CheckLibraryColumns(home.Recordings, false);
+                    // WPF schedules star-column distribution after the tab's first measure.
+                    await Dispatcher.Yield(DispatcherPriority.ContextIdle);
+                    if (page == home.LibraryTab) CheckLibraryColumns(home.Recordings, true);
                     if (args.Length > 0)
                         foreach (int dpi in new[] { 96, 144, 192 }) Capture(home,args[0],page.Name,dpi);
                 }
+                home.Width = home.MinWidth;
+                home.Height = 570;
+                home.Pages.SelectedItem = home.LibraryTab;
+                await Dispatcher.Yield(DispatcherPriority.ContextIdle);
+                CheckLibraryColumns(home.Recordings,true);
                 home.InputStateChanged(true);
                 Require(home.BatteryValue.Text != "78%" && !home.UndoClock.IsEnabled);
                 await home.Resume();
@@ -169,6 +179,26 @@ internal static class Smoke
             }
         };
         return application.Run();
+    }
+
+    private static void CheckLibraryColumns(DataGrid grid, bool settled)
+    {
+        double[] minimum = [180, 160, 80, 96];
+        Require(grid.Items.Count == 2 && grid.Columns.Count == minimum.Length);
+        double used = 0;
+        for (int i = 0; i < minimum.Length; ++i)
+        {
+            var column = grid.Columns[i];
+            Require(column.ActualWidth >= minimum[i]);
+            used += column.ActualWidth;
+            if (settled)
+            {
+                Require(column.GetCellContent(grid.Items[0]) is TextBlock cell &&
+                    cell.ActualWidth >= minimum[i] - 24 && cell.ActualHeight > 0 &&
+                    !string.IsNullOrWhiteSpace(cell.Text));
+            }
+        }
+        if (settled) Require(used >= grid.ActualWidth - 32 && used <= grid.ActualWidth + 1);
     }
 
     private static async Task Until(Func<bool> condition)

@@ -106,6 +106,13 @@
             <Setter Property="Margin" Value="0,3"/>
             <EventSetter Event="Click" Handler="OnEditKey"/>
         </Style>
+        <Style x:Key="RecordingCell" TargetType="TextBlock">
+            <Setter Property="Margin" Value="10,0"/>
+            <Setter Property="VerticalAlignment" Value="Center"/>
+            <Setter Property="HorizontalAlignment" Value="Stretch"/>
+            <Setter Property="TextTrimming" Value="CharacterEllipsis"/>
+            <Setter Property="ToolTip" Value="{Binding Text, RelativeSource={RelativeSource Self}}"/>
+        </Style>
     </Window.Resources>
     <Border x:Name="ClientArea" Background="{Binding Background, RelativeSource={RelativeSource AncestorType=Window}}">
     <Grid Margin="28,22,28,20">
@@ -219,11 +226,25 @@
                                 SelectionChanged="OnSelectionChanged" AutomationProperties.Name="设备录音"
                                 HeadersVisibility="Column" GridLinesVisibility="Horizontal" HorizontalGridLinesBrush="#E8EFED"
                                 BorderThickness="0" Background="White" RowHeight="38" ColumnHeaderHeight="34" Margin="4">
+                                <DataGrid.ColumnHeaderStyle>
+                                    <Style TargetType="DataGridColumnHeader">
+                                        <Setter Property="Background" Value="#F1F6F5"/>
+                                        <Setter Property="Foreground" Value="#365955"/>
+                                        <Setter Property="FontWeight" Value="SemiBold"/>
+                                        <Setter Property="Padding" Value="10,0"/>
+                                        <Setter Property="BorderThickness" Value="0,0,0,1"/>
+                                        <Setter Property="BorderBrush" Value="#D9E3E2"/>
+                                    </Style>
+                                </DataGrid.ColumnHeaderStyle>
                                 <DataGrid.Columns>
-                                    <DataGridTextColumn Header="录音名称" Binding="{Binding Filename}" Width="*"/>
-                                    <DataGridTextColumn Header="录制时间" Binding="{Binding Created}" Width="164"/>
-                                    <DataGridTextColumn Header="时长" Binding="{Binding Length}" Width="82"/>
-                                    <DataGridTextColumn Header="大小" Binding="{Binding Description}" Width="102"/>
+                                    <DataGridTextColumn Header="录音名称" Binding="{Binding Filename}" Width="*" MinWidth="180"
+                                                        ElementStyle="{StaticResource RecordingCell}"/>
+                                    <DataGridTextColumn Header="录制时间" Binding="{Binding Created}" Width="178" MinWidth="160"
+                                                        ElementStyle="{StaticResource RecordingCell}"/>
+                                    <DataGridTextColumn Header="时长" Binding="{Binding Length}" Width="88" MinWidth="80"
+                                                        ElementStyle="{StaticResource RecordingCell}"/>
+                                    <DataGridTextColumn Header="大小" Binding="{Binding Description}" Width="108" MinWidth="96"
+                                                        ElementStyle="{StaticResource RecordingCell}"/>
                                 </DataGrid.Columns>
                             </DataGrid>
                             <TextBlock x:Name="LibraryEmpty" Foreground="#526968" TextWrapping="Wrap" Margin="12,35,12,0" VerticalAlignment="Center" HorizontalAlignment="Center"/>
