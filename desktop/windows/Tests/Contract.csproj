@@ -1,0 +1,16 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <TargetFramework>net10.0</TargetFramework>
+    <Nullable>enable</Nullable>
+    <EnableDefaultCompileItems>false</EnableDefaultCompileItems>
+    <TreatWarningsAsErrors>true</TreatWarningsAsErrors>
+  </PropertyGroup>
+  <ItemGroup>
+    <Compile Include="Contract.cs" />
+    <Compile Include="../Host/Diagnostics.cs" Link="Diagnostics.cs" />
+    <Compile Include="../Host/Desktop.cs" Link="Desktop.cs" />
+    <Compile Include="../Host/Delivery.cs" Link="Delivery.cs" />
+    <Compile Include="../Host/Shortcuts.cs" Link="Shortcuts.cs" />
+  </ItemGroup>
+</Project>

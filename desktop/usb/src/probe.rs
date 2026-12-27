@@ -18,6 +18,10 @@ pub enum ProbeStatus {
     AuthorizationRequired,
     Connected,
     Offline,
+    #[cfg(windows)]
+    InterfaceBlocked,
+    #[cfg(windows)]
+    UsbUnavailable,
     Unavailable,
 }
 
@@ -83,9 +87,15 @@ fn probe_key(path: Option<&Path>) -> crate::Result<Option<HostKey>> {
 
 fn status_for_error(error: &rsadb::Error) -> ProbeStatus {
     match error {
-        rsadb::Error::ClaimFailed(_) | rsadb::Error::Unsupported(_) | rsadb::Error::Key(_) => {
-            ProbeStatus::Unavailable
-        }
+        // rsadb merges Busy with PermissionDenied, and wraps unsupported
+        // WinUSB bindings as Usb. Never infer a specific driver from text.
+        #[cfg(windows)]
+        rsadb::Error::ClaimFailed(_) => ProbeStatus::InterfaceBlocked,
+        #[cfg(windows)]
+        rsadb::Error::Usb(_) => ProbeStatus::UsbUnavailable,
+        #[cfg(not(windows))]
+        rsadb::Error::ClaimFailed(_) => ProbeStatus::Unavailable,
+        rsadb::Error::Unsupported(_) | rsadb::Error::Key(_) => ProbeStatus::Unavailable,
         _ => ProbeStatus::Offline,
     }
 }
@@ -141,6 +151,23 @@ mod tests {
             vendor_id,
             product_id,
         }
+    }
+
+    #[test]
+    #[cfg(windows)]
+    fn winusb_errors_do_not_imply_an_offline_device() {
+        assert_eq!(
+            status_for_error(&rsadb::Error::Usb("private".into())),
+            ProbeStatus::UsbUnavailable
+        );
+        assert_eq!(
+            status_for_error(&rsadb::Error::ClaimFailed("private".into())),
+            ProbeStatus::InterfaceBlocked
+        );
+        assert_eq!(
+            status_for_error(&rsadb::Error::Disconnected),
+            ProbeStatus::Offline
+        );
     }
 
     #[test]

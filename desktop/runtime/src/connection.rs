@@ -12,6 +12,8 @@ pub(crate) mod direct;
 pub(crate) mod resolution;
 #[cfg(any(target_os = "macos", all(test, unix)))]
 pub(crate) mod trash;
+#[cfg(any(windows, test))]
+pub(crate) mod windows;
 
 // This type is deliberately neither Serialize nor Debug. It never crosses IPC.
 struct Pairing {
@@ -135,14 +137,14 @@ impl ClockRequest {
             };
         }
         match observed.abs_diff(now) {
-            0..=4 => Err(ClockFeedback::status("E1 与 Mac 时间一致，无需调整。")),
+            0..=4 => Err(ClockFeedback::status("E1 与电脑时间一致，无需调整。")),
             5..=86400 => Ok((observed, now)),
             _ => Err(ClockFeedback {
                 clock_out_of_range: true,
                 clock_message: if observed > now {
-                    "E1 时间偏快，与 Mac 相差超过 24 小时。\n已跳过自动校时，录音前请核对时间。"
+                    "E1 时间偏快，与电脑相差超过 24 小时。\n已跳过自动校时，录音前请核对时间。"
                 } else {
-                    "E1 时间偏慢，与 Mac 相差超过 24 小时。\n已跳过自动校时，录音前请核对时间。"
+                    "E1 时间偏慢，与电脑相差超过 24 小时。\n已跳过自动校时，录音前请核对时间。"
                 },
             }),
         }
@@ -159,7 +161,7 @@ impl ClockRequest {
         use std::time::{Instant, SystemTime, UNIX_EPOCH};
         let started = Instant::now();
         let Ok(now) = SystemTime::now().duration_since(UNIX_EPOCH) else {
-            return ClockFeedback::status("Mac 时间无效，未校时。");
+            return ClockFeedback::status("电脑时间无效，未校时。");
         };
         let (observed, target) = match self.target(
             setup,
@@ -182,7 +184,7 @@ impl ClockRequest {
                 if undo {
                     "已还原校时前的时间偏差。"
                 } else {
-                    "已按 Mac 时间调整 E1。"
+                    "已按电脑时间调整 E1。"
                 }
             }
             Err(Error::Remote(reason)) if reason == "CLOCK BUSY" => {
@@ -249,6 +251,10 @@ fn parse_pairing(bytes: &[u8]) -> Result<Pairing, PairingFailure> {
 }
 
 fn load_pairing(path: &Path) -> Result<Pairing, PairingFailure> {
+    #[cfg(windows)]
+    if !crate::windows::local_file(path) {
+        return Err(PairingFailure::Unreadable);
+    }
     let file = File::open(path).map_err(|error| match error.kind() {
         ErrorKind::NotFound => PairingFailure::Missing,
         _ => PairingFailure::Unreadable,
@@ -383,6 +389,15 @@ fn refresh_from_path(
         Ok(pairing) => pairing,
         Err(error) => return failed(failure_status(error).message),
     };
+    refresh_pairing(path, pairing, clock, cancelled)
+}
+
+fn refresh_pairing(
+    path: &Path,
+    pairing: Pairing,
+    clock: Option<&ClockRequest>,
+    cancelled: &dyn Fn() -> bool,
+) -> ConnectionSnapshot {
     let setup = clock
         .filter(|_| pairing.tls.is_some())
         .map(|_| pairing.setup_id());
@@ -431,6 +446,26 @@ pub(crate) fn refresh_with_clock(
     }
 }
 
+// Diagnostics stop at an authenticated PING. Never request a listing, downgrade
+// to a legacy session, or expose the addresses and secrets held by Pairing.
+#[cfg(any(windows, test))]
+pub(crate) fn diagnose_wifi(path: &Path, cancelled: &dyn Fn() -> bool) -> crate::windows::Wifi {
+    use crate::windows::Wifi;
+    let pairing = match load_pairing(path) {
+        Ok(pairing) if pairing.tls.is_some() => pairing,
+        Ok(_) | Err(PairingFailure::Invalid) => return Wifi::Invalid,
+        Err(PairingFailure::Missing) => return Wifi::Unpaired,
+        Err(PairingFailure::Unreadable) => return Wifi::Unavailable,
+    };
+    let resolver = resolution::EndpointResolver::new(pairing, Duration::from_secs(5));
+    match resolver.resolve(resolver.cached(), cancelled) {
+        Ok(_) => Wifi::Connected,
+        Err(Error::Authentication) => Wifi::Rejected,
+        Err(Error::Io(_)) => Wifi::Unreachable,
+        Err(_) => Wifi::Unavailable,
+    }
+}
+
 pub(crate) struct ImportContext {
     pub fingerprint: String,
     resolver: resolution::EndpointResolver,
@@ -466,6 +501,10 @@ impl ImportContext {
 
 pub(crate) fn import_context(path: &Path) -> Result<ImportContext, String> {
     let pairing = load_pairing(path).map_err(|error| failure_status(error).message.to_owned())?;
+    context_for(pairing)
+}
+
+fn context_for(pairing: Pairing) -> Result<ImportContext, String> {
     let fingerprint = pairing
         .fingerprint
         .as_ref()
@@ -488,6 +527,10 @@ pub(crate) fn microphone_client(
     cancelled: &dyn Fn() -> bool,
 ) -> Result<Client, String> {
     let pairing = load_pairing(path).map_err(|error| failure_status(error).message.to_owned())?;
+    #[cfg(windows)]
+    if pairing.tls.is_none() {
+        return Err("Windows 需要经过验证的加密配对。".into());
+    }
     let resolver = resolution::EndpointResolver::new(pairing, Duration::from_secs(1));
     resolver
         .resolve_input(cancelled)

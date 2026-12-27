@@ -36,6 +36,10 @@ pub enum AdbStatus {
     Offline,
     WrongDevice,
     MultipleDevices,
+    #[cfg(windows)]
+    InterfaceBlocked,
+    #[cfg(windows)]
+    UsbUnavailable,
     Unavailable,
 }
 
@@ -45,11 +49,15 @@ impl AdbStatus {
             Self::Unchecked => "用数据线连接已解锁的 E1，然后检查 USB 调试。",
             Self::Checking => "正在检查 E1 的 USB 调试连接…",
             Self::NotDetected => "未检测到 E1 USB 调试接口。请确认数据线可传输数据、E1 已解锁且 USB 调试已开启，再试一次。",
-            Self::AuthorizationRequired => "已检测到 E1，USB 调试已开启。点击「检查安装计划」，并在 E1 上允许此 Mac 调试。",
+            Self::AuthorizationRequired => "已检测到 E1，USB 调试已开启。点击「检查安装计划」，并在 E1 上允许这台电脑 调试。",
             Self::Connected => "E1 的 USB 调试已连接。可以继续检查设备服务的安装计划。",
             Self::Offline => "已检测到 E1 USB 调试接口，暂未建立连接。请唤醒 E1、重新插拔数据线后重试。",
             Self::WrongDevice => "检测到 USB 调试接口，但无法确认设备是 E1。请检查连接。",
             Self::MultipleDevices => "检测到多台 E1。请只连接要设置的那一台。",
+            #[cfg(windows)]
+            Self::InterfaceBlocked => "无法独占 ADB 接口。请检查访问权限或关闭占用接口的工具。",
+            #[cfg(windows)]
+            Self::UsbUnavailable => "USB 接口不可用。请检查 E1 的 ADB 接口和 WinUSB 驱动。",
             Self::Unavailable => "暂时无法完成 USB 调试检查。请检查 USB 连接和本机权限，退出占用 ADB 的其他工具后重试。",
         }
     }
@@ -75,6 +83,10 @@ impl From<e1_usb::ProbeStatus> for AdbStatus {
             e1_usb::ProbeStatus::AuthorizationRequired => Self::AuthorizationRequired,
             e1_usb::ProbeStatus::Connected => Self::Connected,
             e1_usb::ProbeStatus::Offline => Self::Offline,
+            #[cfg(windows)]
+            e1_usb::ProbeStatus::InterfaceBlocked => Self::InterfaceBlocked,
+            #[cfg(windows)]
+            e1_usb::ProbeStatus::UsbUnavailable => Self::UsbUnavailable,
             e1_usb::ProbeStatus::Unavailable => Self::Unavailable,
         }
     }
@@ -523,7 +535,7 @@ fn usb_error(error: e1_usb::Error) -> &'static str {
             "未发现 E1 USB ADB 设备。请使用数据线直连并开启设备 ADB 后重试。"
         }
         e1_usb::Error::MultipleDevices => "检测到多台 E1，请只保留要设置的一台 USB 连接后重试。",
-        e1_usb::Error::Unauthorized => "检测到 E1 USB 调试，请在 E1 上允许此 Mac，然后重试。",
+        e1_usb::Error::Unauthorized => "检测到 E1 USB 调试，请在 E1 上允许这台电脑，然后重试。",
         e1_usb::Error::Timeout => {
             "USB 连接或授权超时。请检查数据线，并在 E1 上允许此电脑授权后重试。"
         }
@@ -747,8 +759,30 @@ async fn native_operation(manager: &UsbManager, request: &UsbRequest) -> Result<
         .ok()
         .and_then(|bytes| String::from_utf8(bytes).ok());
     let remote = e1_service::NativeRemote::new(session);
-    #[cfg(target_os = "macos")]
+    #[cfg(any(windows, target_os = "macos"))]
     let host = e1_service::Remote::current_host(&remote).await.ok();
+    #[cfg(windows)]
+    if matches!(request.action, Action::Prepare) {
+        let session = directory.join("wifi-session.json");
+        let matched = crate::connection::windows::remember_usb(&session, &fingerprint, host);
+        if session.exists()
+            && !directory.join("persistent-tls-install.json").is_file()
+            && !directory.join("persistent-install.json").is_file()
+        {
+            // A secondary computer may learn a network hint, never take
+            // ownership or prepare a new service for the imported session.
+            if !matched {
+                return Err("未能确认已配对的 E1 或其 Wi-Fi 地址，请检查设备和网络。".into());
+            }
+            let mut inner = manager.inner.lock().unwrap_or_else(|e| e.into_inner());
+            inner.snapshot.active = false;
+            inner.snapshot.state = "complete";
+            inner.snapshot.phase = "address";
+            inner.snapshot.message =
+                "已读取配对设备的网络地址，将重新验证连接。更新设备服务请使用原维护电脑。".into();
+            return Ok(());
+        }
+    }
     #[cfg(target_os = "macos")]
     let remote = {
         use crate::connection::direct::{preference, stream_for, Preference};

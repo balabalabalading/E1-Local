@@ -83,6 +83,7 @@ version = "0.1.0"
 dependencies = [
  "rustls",
  "socket2",
+ "windows-sys 0.61.2",
 ]
 
 [[package]]
@@ -96,6 +97,7 @@ dependencies = [
  "serde_json",
  "sha2",
  "tempfile",
+ "windows-sys 0.61.2",
 ]
 
 [[package]]

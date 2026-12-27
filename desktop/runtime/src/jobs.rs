@@ -49,6 +49,7 @@ pub struct BatchRun {
     id: u64,
     directory: PathBuf,
     ids: Vec<u64>,
+    expected: Option<Vec<e1_desktop_core::Recording>>,
     cancelled: Arc<AtomicBool>,
     _operation: OperationLease,
 }
@@ -191,6 +192,7 @@ impl JobManager {
             id: inner.generation,
             directory: inner.directory.clone(),
             ids,
+            expected: None,
             cancelled: inner.cancelled.clone(),
             _operation: operation,
         })
@@ -200,6 +202,26 @@ impl JobManager {
         let mut inner = self.lock();
         Self::check_volume(&inner.directory)?;
         self.reserve(&mut inner, ids)
+    }
+
+    /// The Windows host holds an open handle to this exact directory while
+    /// the batch runs. Never infer another destination from a saved path.
+    #[cfg(any(windows, test))]
+    pub(crate) fn begin_selected(
+        &self,
+        directory: PathBuf,
+        selected: Vec<e1_desktop_core::Recording>,
+    ) -> Result<BatchRun, String> {
+        if !directory.is_absolute() || !directory.is_dir() {
+            return Err("同步目录不可用，请接回原磁盘或重新选择。".into());
+        }
+        let mut inner = self.lock();
+        let mut run = self.reserve(&mut inner, selected.iter().map(|r| r.id).collect())?;
+        run.expected = Some(selected);
+        inner.snapshot.directory = directory.to_string_lossy().into_owned();
+        inner.directory = directory.clone();
+        run.directory = directory;
+        Ok(run)
     }
 
     fn check_volume(directory: &Path) -> Result<(), String> {
@@ -238,8 +260,12 @@ impl JobManager {
     }
 
     pub fn cancel(&self) -> JobSnapshot {
+        self.cancel_run(None)
+    }
+
+    pub(crate) fn cancel_run(&self, run_id: Option<u64>) -> JobSnapshot {
         let mut inner = self.lock();
-        if inner.snapshot.active {
+        if inner.snapshot.active && run_id.is_none_or(|id| id == inner.generation) {
             inner.cancelled.store(true, Ordering::Relaxed);
             inner.snapshot.state = "cancelling";
             inner.snapshot.message =
@@ -483,8 +509,10 @@ fn run_batch_with_resolver(
             .iter()
             .find(|item| item.id == *id && item.completed && item.local && item.selectable)
         {
-            Some(item) => recordings.push(item),
-            None => {
+            Some(item) if run.expected.as_ref().is_none_or(|rows| rows.contains(item)) => {
+                recordings.push(item)
+            }
+            _ => {
                 manager.fail(
                     run.id,
                     "所选录音已变化或不符合导入条件，请刷新清单后重新选择。",
@@ -527,6 +555,14 @@ pub fn run_saved_batch(manager: JobManager, run: BatchRun) {
     let pairing = crate::connection::default_pairing_path()
         .ok_or_else(|| "当前平台没有可用配对目录。".to_owned())
         .and_then(|path| crate::connection::import_context(&path));
+    run_bound_batch(manager, run, pairing)
+}
+
+pub(crate) fn run_bound_batch(
+    manager: JobManager,
+    run: BatchRun,
+    pairing: Result<crate::connection::ImportContext, String>,
+) {
     match pairing {
         Ok(context) => match context.initial(&|| run.cancelled.load(Ordering::Relaxed)) {
             Ok(client) => run_batch_with_resolver(

@@ -328,6 +328,7 @@ dependencies = [
  "sha2",
  "tempfile",
  "tokio",
+ "windows-sys 0.61.2",
 ]
 
 [[package]]
@@ -354,6 +355,7 @@ version = "0.1.0"
 dependencies = [
  "rustls",
  "socket2",
+ "windows-sys 0.61.2",
 ]
 
 [[package]]
@@ -365,6 +367,7 @@ dependencies = [
  "serde",
  "serde_json",
  "sha2",
+ "windows-sys 0.61.2",
 ]
 
 [[package]]

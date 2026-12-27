@@ -34,6 +34,124 @@ pub fn volume_missing(directory: &Path) -> bool {
 }
 
 const OWNER: &str = "e1-recording-partial-v1";
+
+/// A directory resolved by GetFinalPathNameByHandleW(VOLUME_NAME_GUID).
+/// The desktop host holds the directory handles throughout this operation.
+#[cfg(any(windows, test))]
+pub fn is_volume_path(path: &Path) -> bool {
+    let Some((id, rest)) = path
+        .to_str()
+        .and_then(|s| s.strip_prefix(r"\\?\Volume{"))
+        .and_then(|s| s.split_once(r"}\"))
+    else {
+        return false;
+    };
+    id.len() == 36
+        && id.bytes().enumerate().all(|(index, byte)| match index {
+            8 | 13 | 18 | 23 => byte == b'-',
+            _ => byte.is_ascii_hexdigit(),
+        })
+        && !rest.contains([':', '/', '\0'])
+        && (rest.is_empty()
+            || rest
+                .split('\\')
+                .all(|part| !matches!(part, "" | "." | "..")))
+}
+
+fn archive_directory(path: &Path) -> io::Result<PathBuf> {
+    // A second canonicalize() can turn a stable GUID path back into a
+    // mutable DOS drive letter. Never recreate a missing selected directory.
+    #[cfg(windows)]
+    if is_volume_path(path) {
+        if !path.is_dir() {
+            return Err(io::ErrorKind::NotFound.into());
+        }
+        return Ok(path.to_owned());
+    }
+    #[cfg(target_os = "macos")]
+    let create = !path.starts_with("/Volumes");
+    #[cfg(not(target_os = "macos"))]
+    let create = true;
+    if create {
+        fs::create_dir_all(path)?;
+    }
+    path.canonicalize()
+}
+
+#[test]
+fn windows_archive_keeps_the_selected_volume_even_if_the_drive_letter_is_reused() {
+    let root = r"\\?\Volume{6189e322-7192-42b6-bb85-fbd2e726af15}\";
+    for suffix in ["", "archive", r"录音\12 月"] {
+        assert!(is_volume_path(Path::new(&format!("{root}{suffix}"))));
+    }
+    for path in [
+        r"E:\archive",
+        r"\\?\E:\archive",
+        r"\\server\archive",
+        r"\\?\Volume{wrong}\archive",
+        &format!("{root}..\\archive"),
+        &format!("{root}archive:other"),
+        &format!("{root}archive/elsewhere"),
+    ] {
+        assert!(!is_volume_path(Path::new(path)));
+    }
+}
+
+#[test]
+#[cfg(windows)]
+fn windows_import_paths_and_publication_stay_on_the_original_volume() {
+    use std::os::windows::{ffi::OsStringExt, fs::OpenOptionsExt, io::AsRawHandle};
+    use windows_sys::Win32::Storage::FileSystem::{
+        FILE_FLAG_BACKUP_SEMANTICS, FILE_LIST_DIRECTORY, GetFinalPathNameByHandleW,
+        VOLUME_NAME_GUID,
+    };
+    let temp = tempfile::tempdir().unwrap();
+    let lease = OpenOptions::new()
+        .access_mode(FILE_LIST_DIRECTORY)
+        .custom_flags(FILE_FLAG_BACKUP_SEMANTICS)
+        .open(temp.path())
+        .unwrap();
+    let mut data = vec![0u16; 32768];
+    // SAFETY: the handle and UTF-16 buffer are live throughout this call.
+    let count = unsafe {
+        GetFinalPathNameByHandleW(
+            lease.as_raw_handle(),
+            data.as_mut_ptr(),
+            data.len() as u32,
+            VOLUME_NAME_GUID,
+        )
+    } as usize;
+    assert!(count > 0 && count < data.len());
+    let stable = PathBuf::from(std::ffi::OsString::from_wide(&data[..count]));
+    assert!(stable.is_absolute() && is_volume_path(&stable));
+    assert_eq!(archive_directory(&stable).unwrap(), stable);
+    let missing = stable.join("removed");
+    assert!(archive_directory(&missing).is_err() && !missing.exists());
+    let partial = stable.join("模拟.partial");
+    fs::write(&partial, b"verified").unwrap();
+    publish_checked(&partial, &stable.join("模拟.mp3")).unwrap();
+    assert_eq!(fs::read(temp.path().join("模拟.mp3")).unwrap(), b"verified");
+}
+
+#[test]
+fn publication_never_replaces_a_racing_destination() {
+    let root = tempfile::tempdir().unwrap();
+    let source = root
+        .path()
+        .canonicalize()
+        .unwrap()
+        .join("recording.partial");
+    let target = source.with_file_name("recording.mp3");
+    fs::write(&source, b"checked").unwrap();
+    fs::write(&target, b"existing").unwrap();
+    assert!(publish_checked(&source, &target).is_err());
+    assert_eq!(fs::read(&target).unwrap(), b"existing");
+    assert_eq!(fs::read(&source).unwrap(), b"checked");
+    let available = source.with_file_name("verified.mp3");
+    publish_checked(&source, &available).unwrap();
+    assert_eq!(fs::read(available).unwrap(), b"checked");
+    assert!(!source.exists());
+}
 static TEMP_COUNTER: AtomicU64 = AtomicU64::new(0);
 
 #[derive(Debug)]
@@ -178,14 +296,7 @@ pub fn import_recording_with_resolver(
     if volume_missing(request.directory) {
         return Err(Error::Io(io::ErrorKind::NotFound.into()));
     }
-    #[cfg(target_os = "macos")]
-    let create = !request.directory.starts_with("/Volumes");
-    #[cfg(not(target_os = "macos"))]
-    let create = true;
-    if create {
-        fs::create_dir_all(request.directory)?;
-    }
-    let directory = request.directory.canonicalize()?;
+    let directory = archive_directory(request.directory)?;
     let _lock = ArchiveLock::acquire(&directory)?;
     let identity = format!("{:x}", Sha256::digest(request.fingerprint.as_bytes()));
     let partial = directory.join(format!(
@@ -306,12 +417,7 @@ pub fn import_recording_with_resolver(
             return Err(Error::ChecksumMismatch);
         }
         check_cancel(cancelled)?;
-        // Both paths are in the same directory. hard_link is a single atomic
-        // no-replace publish on supported filesystems; errors never fall back
-        // to rename/copy which could overwrite a concurrently created file.
-        fs::hard_link(&partial, &target).map_err(Error::AtomicPublish)?;
-        sync_directory(&directory)?;
-        fs::remove_file(&partial)?;
+        publish_checked(&partial, &target)?;
         fs::remove_file(&metadata)?;
         sync_directory(&directory)?;
         progress(Progress {
@@ -326,6 +432,34 @@ pub fn import_recording_with_resolver(
         attempts: options.max_attempts,
         source: last_error.expect("every incomplete attempt records a connection error"),
     })
+}
+
+// Both paths are in the same directory. exFAT has no hard links. On Windows
+// do a same-volume move with neither REPLACE_EXISTING nor COPY_ALLOWED.
+#[cfg(windows)]
+fn publish_checked(partial: &Path, target: &Path) -> Result<()> {
+    use std::os::windows::ffi::OsStrExt;
+    let wide = |p: &Path| p.as_os_str().encode_wide().chain([0]).collect::<Vec<_>>();
+    let (from, to) = (wide(partial), wide(target));
+    // SAFETY: canonical directory and validated filenames, both terminated.
+    if unsafe {
+        windows_sys::Win32::Storage::FileSystem::MoveFileExW(from.as_ptr(), to.as_ptr(), 0)
+    } == 0
+    {
+        return Err(Error::AtomicPublish(io::Error::last_os_error()));
+    }
+    Ok(())
+}
+#[cfg(not(windows))]
+fn publish_checked(partial: &Path, target: &Path) -> Result<()> {
+    fs::hard_link(partial, target).map_err(Error::AtomicPublish)?;
+    sync_directory(
+        partial
+            .parent()
+            .ok_or(Error::InvalidInput("missing archive folder"))?,
+    )?;
+    fs::remove_file(partial)?;
+    Ok(())
 }
 
 // Resolution probes do not consume transfer attempts: a recovering Wi-Fi

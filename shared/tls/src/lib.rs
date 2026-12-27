@@ -6,6 +6,12 @@ use rustls::{
     ClientConfig, ClientConnection, RootCertStore, ServerConfig, ServerConnection, StreamOwned,
 };
 pub use socket2::Socket;
+#[cfg(windows)]
+mod windows;
+#[cfg(windows)]
+pub use windows::TransportSocket;
+#[cfg(not(windows))]
+pub type TransportSocket = Socket;
 use std::fmt;
 use std::io::{self, Read, Write};
 use std::net::{Shutdown, SocketAddr, TcpStream};
@@ -175,7 +181,7 @@ enum Stream {
     Server(StreamOwned<ServerConnection, DeadlineSocket>),
 }
 /// Owned TLS application stream. Debug reports only its role. Shutdown handles
-/// are raw socket clones for cancellation only: do not read/write plaintext on them.
+/// are for cancellation and timeouts only. Never read/write plaintext on them.
 /// Drop closes the transport socket without blocking to flush a TLS close-notify.
 pub struct OwnedTlsStream {
     inner: Stream,
@@ -189,10 +195,10 @@ impl OwnedTlsStream {
             Stream::Server(stream) => stream.conn.reader(),
         }
     }
-    pub fn shutdown_handle(&self) -> io::Result<Socket> {
+    pub fn shutdown_handle(&self) -> io::Result<TransportSocket> {
         self.socket().try_clone()
     }
-    fn socket(&self) -> &Socket {
+    fn socket(&self) -> &TransportSocket {
         match &self.inner {
             Stream::Client(stream) => &stream.sock.socket,
             Stream::Server(stream) => &stream.sock.socket,
@@ -240,7 +246,7 @@ impl Drop for OwnedTlsStream {
 }
 
 struct DeadlineSocket {
-    socket: Socket,
+    socket: TransportSocket,
     deadline: Option<Instant>,
 }
 impl DeadlineSocket {
@@ -250,7 +256,7 @@ impl DeadlineSocket {
         socket.set_read_timeout(Some(left))?;
         socket.set_write_timeout(Some(left))?;
         Ok(Self {
-            socket,
+            socket: socket.into(),
             deadline: Some(deadline),
         })
     }

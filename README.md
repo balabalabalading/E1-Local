@@ -4,6 +4,8 @@ E1 Local 是一款常驻菜单栏的 macOS 应用，可通过蓝牙直连或局�
 
 适用于 Apple 芯片 Mac，系统需为 macOS 14 或更高版本。开发版通过 BlackHole 2ch 虚拟声卡提供语音输入，可配合支持该通道的语音输入软件使用。E1 Local 是非官方独立开源项目，与搜狗、腾讯无隶属关系。
 
+Windows x64 版正在开发，功能范围与构建方式见 [Windows 开发预览](docs/development/native-windows.md)。下文的发布包和使用说明适用于 Mac。
+
 <img src="docs/images/menu.png" width="360" alt="E1 Local 菜单栏面板，显示电量、剩余空间、双通道、语音输入和录音库">
 
 ## 下载与安装

@@ -31,6 +31,9 @@ sha2 = "0.10.9"
 [target.'cfg(unix)'.dependencies]
 libc = "0.2"
 
+[target.'cfg(windows)'.dependencies]
+windows-sys = { version = "0.61.2", features = ["Win32_UI_Input_KeyboardAndMouse"] }
+
 [dev-dependencies]
 e1-tls = { path = "../../shared/tls" }
 tempfile = "3"
