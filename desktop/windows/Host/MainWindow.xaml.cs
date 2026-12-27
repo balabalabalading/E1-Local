@@ -16,13 +16,15 @@ public partial class MainWindow : Window
     private bool closed;
     internal bool HasReport => report is not null;
 
-    internal MainWindow(Func<Diagnostics>? diagnose, string label)
+    internal MainWindow(Func<Diagnostics>? diagnose, string label, Func<object, Snapshot>? execute = null,
+                        Preferences? settings = null)
     {
         InitializeComponent();
         this.diagnose = diagnose;
         RuntimeLabel.Text = label;
         VersionLabel.Text = $"版本 {Version.ToString(3)}    ·    x64    ·    开发预览";
-        Closed += (_, _) => closed = true;
+        BindWorkspace(execute, settings);
+        Closed += (_, _) => { closed = true; StopWorkspace(); };
         if (diagnose is null) Disconnect();
     }
 
@@ -31,6 +33,8 @@ public partial class MainWindow : Window
     internal void Disconnect()
     {
         diagnose = null;
+        StopWorkspace();
+        Pages.SelectedItem = DiagnosisTab;
         report = null;
         Run.IsEnabled = Export.IsEnabled = false;
         Empty.Visibility = Visibility.Visible;
@@ -46,6 +50,7 @@ public partial class MainWindow : Window
     {
         if (checking || diagnose is null || !Run.IsEnabled || closed) return;
         checking = true;
+        UpdateControls();
         Run.IsEnabled = Export.IsEnabled = false;
         report = null;
         Results.Visibility = Visibility.Collapsed;
@@ -76,7 +81,7 @@ public partial class MainWindow : Window
         finally
         {
             checking = false;
-            if (!closed) SetBusy(false);
+            if (!closed) { UpdateControls(); Schedule(); }
         }
     }
 

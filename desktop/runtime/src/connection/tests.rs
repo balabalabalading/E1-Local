@@ -241,6 +241,177 @@ pub(crate) fn tls_config(material: &e1_pairing::PairingMaterial) -> serde_json::
     serde_json::json!({"host":"10.33.7.19","port":47437,"protocolVersion":3,"token":"11".repeat(32),"fingerprint":"ab".repeat(32),"tlsCaDer":e1_pairing::encode_ca(&material.ca_der),"tlsServerName":material.server_name})
 }
 
+#[test]
+fn windows_pairing_preview_binds_every_byte_and_health_precedes_local_commit() {
+    use super::windows::Candidate;
+    let folder = tempfile::tempdir().unwrap();
+    let input = folder.path().join("source.json");
+    let output = folder.path().join("wifi-session.json");
+    let material = e1_pairing::issue(&"ab".repeat(32), std::time::SystemTime::now()).unwrap();
+    let mut data = tls_config(&material);
+    data["lifecycle"] = "persistent".into();
+    data["remoteDir"] = "/private/path".into();
+    data["unrelated"] = "not transferred".into();
+    std::fs::write(&input, data.to_string()).unwrap();
+    let candidate = Candidate::read(&input).unwrap();
+    let preview = candidate.preview();
+    let ticket = preview["ticket"].as_str().unwrap();
+    assert!(!preview.to_string().contains(&"11".repeat(32)));
+    assert!(!preview.to_string().contains("10.33"));
+    assert!(!preview.to_string().contains("tlsCaDer"));
+    assert_eq!(preview["fingerprint"], "ab".repeat(32));
+    assert!(candidate.commit(&output, ticket, |_| false).is_err());
+    assert!(!output.exists());
+    data["host"] = "10.33.7.20".into();
+    std::fs::write(&input, data.to_string()).unwrap();
+    let changed = Candidate::read(&input).unwrap();
+    assert!(changed
+        .commit(&output, ticket, |_| panic!(
+            "stale preview contacted device"
+        ))
+        .is_err());
+    let next = changed.preview();
+    let ticket = next["ticket"].as_str().unwrap();
+    changed.commit(&output, ticket, |_| true).unwrap();
+    let stored = std::fs::read_to_string(&output).unwrap();
+    assert!(!stored.contains("remoteDir") && !stored.contains("unrelated"));
+    assert_eq!(pairing_status(&output).state, "ready");
+    assert!(Candidate::read(&input)
+        .unwrap()
+        .commit(&output, ticket, |_| true)
+        .is_err());
+    assert_eq!(std::fs::read_to_string(&output).unwrap(), stored);
+    data["protocolVersion"] = 2.into();
+    std::fs::write(&input, data.to_string()).unwrap();
+    assert!(Candidate::read(&input).is_err());
+}
+
+#[test]
+fn windows_authenticated_refresh_only_changes_time_after_opt_in_and_undo_uses_receipt() {
+    use std::time::{SystemTime, UNIX_EPOCH};
+    let _serial = resolution::tests::serial();
+    let material = e1_pairing::issue(&"ab".repeat(32), SystemTime::now()).unwrap();
+    let temp = tempfile::tempdir().unwrap();
+    let path = temp.path().join("wifi-session.json");
+    std::fs::write(&path, tls_config(&material).to_string()).unwrap();
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let addr = listener.local_addr().unwrap();
+    let identity = e1_tls::ServerIdentity::new(
+        vec![material.leaf_der.clone()],
+        material.server_pkcs8().to_vec(),
+    )
+    .unwrap();
+    let worker = thread::spawn(move || {
+        let remote = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .unwrap()
+            .as_secs()
+            - 120;
+        let mut receipt = None;
+        for op in [
+            "PING",
+            "LIST",
+            "PING",
+            "LIST",
+            "CLOCK",
+            "PING",
+            "LIST",
+            "CLOCK_UNDO",
+        ] {
+            let (socket, _) = listener.accept().unwrap();
+            let mut tls = identity.accept(socket, Duration::from_secs(3)).unwrap();
+            let command = authenticated_command(&mut tls);
+            let mut fields = command.split_whitespace();
+            assert_eq!(fields.next(), Some(op));
+            match op {
+                "PING" => writeln!(tls, "OK E1-WIFI/0.1.0").unwrap(),
+                "LIST" => {
+                    let body = serde_json::json!({
+                        "count":0, "completed":0, "local":0, "items":[],
+                        "battery":78,"availableBytes":12_300_000_000_u64,
+                        "clockUnixSeconds":receipt.unwrap_or(remote), "clockUndo":receipt,
+                    })
+                    .to_string();
+                    writeln!(tls, "OK {}", body.len()).unwrap();
+                    tls.write_all(body.as_bytes()).unwrap();
+                }
+                "CLOCK" | "CLOCK_UNDO" => {
+                    let observed = fields.next().unwrap().parse::<u64>().unwrap();
+                    let target = fields.next().unwrap().parse::<u64>().unwrap();
+                    assert_eq!(observed, receipt.unwrap_or(remote));
+                    if op == "CLOCK" {
+                        assert!((120..=180).contains(&(target - remote)));
+                        receipt = Some(target);
+                    } else {
+                        assert_eq!(Some(target), receipt);
+                    }
+                    writeln!(tls, "OK {op} {target}").unwrap();
+                }
+                _ => unreachable!(),
+            }
+            assert!(fields.next().is_none());
+            tls.flush().unwrap();
+        }
+        receipt
+    });
+    let setup = tls_pairing(addr, &material).setup_id();
+    let refresh = |action: Option<&ClockRequest>| {
+        let result = refresh_pairing(&path, tls_pairing(addr, &material), action, &|| false);
+        assert_eq!(result.state, "connected");
+        let value = serde_json::to_value(result).unwrap();
+        assert_eq!(value["recordings"]["battery"], 78);
+        assert_eq!(value["recordings"]["availableBytes"], 12_300_000_000_u64);
+        assert!(value["recordings"].get("clockUnixSeconds").is_none());
+        value
+    };
+    let passive = refresh(None);
+    assert!(passive.get("clockMessage").is_none());
+    let mut action = ClockRequest {
+        setup_id: setup,
+        undo: None,
+    };
+    let changed = refresh(Some(&action));
+    let receipt = changed["recordings"]["clockUndo"].as_u64().unwrap();
+    assert_eq!(changed["clockMessage"], "已按电脑时间调整 E1。");
+    action.undo = Some(receipt);
+    let restored = refresh(Some(&action));
+    assert_eq!(restored["clockMessage"], "已还原校时前的时间偏差。");
+    assert!(restored["recordings"].get("clockUndo").is_none());
+    assert_eq!(worker.join().unwrap(), Some(receipt));
+}
+
+#[test]
+fn windows_usb_wifi_hint_is_private_scoped_and_never_replaces_credentials() {
+    let material = e1_pairing::issue(&"ab".repeat(32), std::time::SystemTime::now()).unwrap();
+    let mut pair = tls_pairing("10.0.0.1:47437".parse().unwrap(), &material);
+    let mut hints = windows::Hints::default();
+    assert!(!hints.remember_usb(&pair, &"cd".repeat(32), "10.0.0.3".parse().unwrap()));
+    assert!(!hints.remember_usb(&pair, &"ab".repeat(32), "1.2.3.4".parse().unwrap()));
+    assert_eq!(hints.preferred(&pair, pair.address), pair.address);
+    assert!(hints.remember_usb(&pair, &"ab".repeat(32), "10.0.0.2".parse().unwrap()));
+    assert_eq!(
+        hints.preferred(&pair, pair.address),
+        "10.0.0.2:47437".parse().unwrap()
+    );
+    assert_eq!(pair.address, "10.0.0.1:47437".parse().unwrap());
+    pair.token = "33".repeat(32);
+    assert_eq!(hints.preferred(&pair, pair.address), pair.address);
+}
+
+#[test]
+fn windows_commands_refuse_a_stale_pair_or_a_plaintext_session_before_network_io() {
+    let folder = tempfile::tempdir().unwrap();
+    let path = folder.path().join("session");
+    let material = e1_pairing::issue(&"ab".repeat(32), std::time::SystemTime::now()).unwrap();
+    std::fs::write(&path, tls_config(&material).to_string()).unwrap();
+    assert!(windows::bound(&path, "other").is_err());
+    let id = pairing_status(&path).setup_id.unwrap();
+    assert!(windows::bound(&path, &id).is_ok());
+    let legacy = serde_json::json!({"host":"10.33.7.19","port":47437,"protocolVersion":2,"token":"11".repeat(32),"fingerprint":"ab".repeat(32)});
+    std::fs::write(&path, legacy.to_string()).unwrap();
+    assert!(windows::bound(&path, &id).is_err());
+}
+
 pub(super) fn tls_pairing(address: SocketAddr, material: &e1_pairing::PairingMaterial) -> Pairing {
     let mut pairing = parse_pairing(&serde_json::to_vec(&tls_config(material)).unwrap())
         .ok()

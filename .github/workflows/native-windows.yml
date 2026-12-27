@@ -10,6 +10,7 @@ on:
       - 'global.json'
       - '.github/workflows/native-windows.yml'
       - 'LICENSE'
+      - 'docs/development/native-windows.md'
       - 'desktop/**'
       - 'shared/**'
       - 'device/**'
@@ -90,6 +91,41 @@ jobs:
           dotnet build desktop/windows/Tests/Smoke.csproj -c Release --artifacts-path $out "-p:E1Runtime=$dll"
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
           dotnet "$out\bin\Smoke\release_win-x64\Smoke.dll" "$env:RUNNER_TEMP\synthetic"
+      - name: Launch the self-contained x64 app and verify single-instance activation
+        if: ${{ !cancelled() && steps.smoke.outcome == 'success' }}
+        run: |
+          $out = "$env:RUNNER_TEMP\self-contained"
+          $dll = "$env:CARGO_TARGET_DIR\release\e1_runtime.dll"
+          dotnet publish desktop/windows/Host/E1Local.csproj -c Release -r win-x64 --self-contained true --artifacts-path "$env:RUNNER_TEMP\publish-build" "-p:E1Runtime=$dll" -o $out
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          foreach ($file in 'E1Local.exe','E1Local.dll','e1_runtime.dll','coreclr.dll','PresentationFramework.dll') {
+            if (!(Test-Path -LiteralPath "$out\$file" -PathType Leaf)) { throw "Missing $file" }
+          }
+          if ((Get-FileHash "$out\e1_runtime.dll").Hash -ne (Get-FileHash $dll).Hash) { throw 'Wrong native DLL' }
+          $first = Start-Process "$out\E1Local.exe" -PassThru
+          $second = $null
+          try {
+            $deadline = [DateTime]::UtcNow.AddSeconds(30)
+            do {
+              Start-Sleep -Milliseconds 250
+              $first.Refresh()
+              if ($first.HasExited) { throw 'App exited during startup' }
+            } until ($first.MainWindowTitle -eq 'E1 Local' -or [DateTime]::UtcNow -gt $deadline)
+            if ($first.MainWindowHandle -eq [IntPtr]::Zero -or $first.MainWindowTitle -ne 'E1 Local' -or !$first.Responding) { throw 'No responsive main window' }
+            $loaded = $first.Modules | ForEach-Object { $_.FileName }
+            if ($loaded -notcontains "$out\e1_runtime.dll" -or $loaded -notcontains "$out\coreclr.dll") {
+              throw 'App did not load the packaged runtime'
+            }
+            $second = Start-Process "$out\E1Local.exe" -PassThru
+            if (!$second.WaitForExit(15000) -or $second.ExitCode -ne 0 -or $first.HasExited) {
+              throw 'A second launch did not activate the existing app'
+            }
+            'Self-contained WPF startup and single-instance check passed.'
+          } finally {
+            foreach ($app in $second,$first) {
+              if ($null -ne $app -and !$app.HasExited) { $app.Kill(); $app.WaitForExit() }
+            }
+          }
       - uses: actions/upload-artifact@v7
         if: ${{ !cancelled() && steps.smoke.outcome == 'success' }}
         with:

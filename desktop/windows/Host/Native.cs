@@ -52,9 +52,13 @@ internal sealed class Native
         if (callback != null) observe(changed);
     }
 
-    private string Invoke(string command)
+    private string Invoke(string command) => Exchange(JsonSerializer.Serialize(new { action = command }));
+
+    public Snapshot Execute(object command) => Wire.Decode(Exchange(Wire.Encode(command)));
+
+    private string Exchange(string request)
     {
-        var ptr = call(JsonSerializer.Serialize(new { action = command }));
+        var ptr = call(request);
         if (ptr == IntPtr.Zero) throw new InvalidDataException();
         try { return Marshal.PtrToStringUTF8(ptr) ?? throw new InvalidDataException(); }
         finally { free(ptr); }
@@ -68,7 +72,8 @@ internal sealed class Native
             !root.TryGetProperty("abi", out var abi) || abi.ValueKind != JsonValueKind.Number ||
             !abi.TryGetInt32(out int version) || version != 1 ||
             !root.TryGetProperty("capabilities", out var features) || features.ValueKind != JsonValueKind.Array ||
-            !features.EnumerateArray().Any(item => item.ValueKind == JsonValueKind.String && item.GetString() == "diagnose"))
+            !features.EnumerateArray().Any(item => item.ValueKind == JsonValueKind.String && item.GetString() == "diagnose") ||
+            !features.EnumerateArray().Any(item => item.ValueKind == JsonValueKind.String && item.GetString() == "desktop"))
             throw new InvalidDataException();
         bool Flag(string key) => root.TryGetProperty(key, out var flag)
             && flag.ValueKind is JsonValueKind.True or JsonValueKind.False

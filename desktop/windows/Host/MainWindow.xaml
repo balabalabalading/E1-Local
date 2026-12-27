@@ -1,7 +1,7 @@
 <Window x:Class="E1Local.MainWindow"
         xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
         xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
-        Title="E1 Local" Width="840" Height="690" MinWidth="680" MinHeight="490"
+        Title="E1 Local" Width="884" Height="718" MinWidth="710" MinHeight="490"
         FontFamily="Segoe UI, Microsoft YaHei UI" FontSize="14" Foreground="#182C30"
         Background="#F4F7F7" WindowStartupLocation="CenterScreen"
         UseLayoutRounding="True" TextOptions.TextFormattingMode="Display">
@@ -42,7 +42,7 @@
             </Setter>
         </Style>
         <Style TargetType="TabItem">
-            <Setter Property="Padding" Value="17,10"/>
+            <Setter Property="Padding" Value="14,10"/>
             <Setter Property="Template">
                 <Setter.Value>
                     <ControlTemplate TargetType="TabItem">
@@ -77,6 +77,35 @@
             <Setter Property="TextWrapping" Value="Wrap"/>
             <Setter Property="LineHeight" Value="23"/>
         </Style>
+        <Style x:Key="Primary" TargetType="Button" BasedOn="{StaticResource {x:Type Button}}">
+            <Setter Property="Background" Value="#096B61"/>
+            <Setter Property="BorderBrush" Value="#096B61"/>
+            <Setter Property="Foreground" Value="White"/>
+        </Style>
+        <Style x:Key="Card" TargetType="Border">
+            <Setter Property="Background" Value="White"/>
+            <Setter Property="CornerRadius" Value="10"/>
+            <Setter Property="BorderBrush" Value="#D9E3E2"/>
+            <Setter Property="BorderThickness" Value="1"/>
+            <Setter Property="Padding" Value="18,14"/>
+            <Setter Property="Margin" Value="0,0,0,12"/>
+        </Style>
+        <Style x:Key="Metric" TargetType="TextBlock">
+            <Setter Property="FontSize" Value="25"/>
+            <Setter Property="FontWeight" Value="SemiBold"/>
+            <Setter Property="Margin" Value="0,3,0,0"/>
+        </Style>
+        <Style x:Key="Subhead" TargetType="TextBlock">
+            <Setter Property="FontSize" Value="16"/>
+            <Setter Property="FontWeight" Value="SemiBold"/>
+            <Setter Property="Margin" Value="0,0,0,6"/>
+        </Style>
+        <Style x:Key="KeyButton" TargetType="Button" BasedOn="{StaticResource {x:Type Button}}">
+            <Setter Property="MinWidth" Value="186"/>
+            <Setter Property="Padding" Value="10,5"/>
+            <Setter Property="Margin" Value="0,3"/>
+            <EventSetter Event="Click" Handler="OnEditKey"/>
+        </Style>
     </Window.Resources>
     <Border x:Name="ClientArea" Background="{Binding Background, RelativeSource={RelativeSource AncestorType=Window}}">
     <Grid Margin="28,22,28,20">
@@ -96,7 +125,169 @@
                        Foreground="#526968" TextWrapping="Wrap"/>
         </DockPanel>
         <TabControl x:Name="Pages" Grid.Row="1" BorderThickness="0" Background="Transparent" Padding="0,15,0,0">
-            <TabItem Header="设备诊断">
+            <TabItem x:Name="DeviceTab" Header="设备">
+                <ScrollViewer VerticalScrollBarVisibility="Auto">
+                    <StackPanel Margin="0,6,6,0" TextElement.FontWeight="Normal" TextElement.Foreground="#182C30">
+                        <DockPanel Margin="0,0,0,16">
+                            <Button x:Name="RefreshDevice" DockPanel.Dock="Right" Content="刷新设备" Style="{StaticResource Primary}" VerticalAlignment="Center" Click="OnRefresh"/>
+                            <StackPanel Margin="0,0,12,0">
+                                <TextBlock x:Name="DeviceTitle" Style="{StaticResource Heading}" Text="连接 E1"/>
+                                <TextBlock x:Name="ConnectionText" Style="{StaticResource Body}" Text="正在读取本机连接状态…"/>
+                            </StackPanel>
+                        </DockPanel>
+                        <UniformGrid Columns="3">
+                            <Border Style="{StaticResource Card}" Margin="0,0,8,12">
+                                <StackPanel>
+                                    <TextBlock Style="{StaticResource Body}" Text="设备电量"/>
+                                    <TextBlock Style="{StaticResource Metric}" x:Name="BatteryValue" Text="—"/>
+                                </StackPanel>
+                            </Border>
+                            <Border Style="{StaticResource Card}" Margin="4,0,4,12">
+                                <StackPanel>
+                                    <TextBlock Style="{StaticResource Body}" Text="录音剩余空间"/>
+                                    <TextBlock Style="{StaticResource Metric}" x:Name="SpaceValue" Text="—"/>
+                                </StackPanel>
+                            </Border>
+                            <Border Style="{StaticResource Card}" Margin="8,0,0,12">
+                                <StackPanel>
+                                    <TextBlock Style="{StaticResource Body}" Text="设备录音"/>
+                                    <TextBlock Style="{StaticResource Metric}" x:Name="RecordingCount" Text="—"/>
+                                </StackPanel>
+                            </Border>
+                        </UniformGrid>
+                        <Border Style="{StaticResource Card}">
+                            <StackPanel>
+                                <DockPanel>
+                                    <Button x:Name="UndoClock" DockPanel.Dock="Right" Content="撤销校时" Click="OnUndoClock"/>
+                                    <CheckBox x:Name="AutoClock" Content="连接时按电脑时间校准此 E1" FontSize="15" VerticalAlignment="Center" Click="OnAutoClock"/>
+                                </DockPanel>
+                                <TextBlock x:Name="ClockHint" Style="{StaticResource Body}" Margin="0,7,0,0"/>
+                            </StackPanel>
+                        </Border>
+                        <Border Style="{StaticResource Card}">
+                            <StackPanel>
+                                <TextBlock Style="{StaticResource Subhead}" Text="配对与设备服务"/>
+                                <TextBlock Style="{StaticResource Body}" Text="新设备请用数据线连接并开启 USB 调试。已在另一台电脑配对的 E1 可导入连接资料，维护权仍保留在原电脑。"/>
+                                <WrapPanel Margin="0,10,0,0">
+                                    <Button x:Name="InspectUsb" Content="检查 USB 与服务" Click="OnInspect" Margin="0,0,10,4"/>
+                                    <Button x:Name="ImportPair" Content="导入已有配对…" Click="OnImportPair" Margin="0,0,10,4"/>
+                                </WrapPanel>
+                                <TextBlock x:Name="UsbHint" Style="{StaticResource Body}" Margin="0,6,0,0"/>
+                                <WrapPanel x:Name="UsbOptions" Visibility="Collapsed" Margin="0,10,0,0">
+                                    <Label Content="选择操作" Target="{Binding ElementName=UsbActions}" VerticalAlignment="Center"/>
+                                    <ComboBox x:Name="UsbActions" Width="204" Margin="6,0,10,0" MinHeight="36"
+                                              DisplayMemberPath="Title" SelectedValuePath="Name" VerticalContentAlignment="Center"
+                                              SelectionChanged="OnUsbSelection"/>
+                                    <Button x:Name="ApplyUsb" Style="{StaticResource Primary}" Click="OnApply" Content="查看并确认…" IsEnabled="False"/>
+                                </WrapPanel>
+                            </StackPanel>
+                        </Border>
+                    </StackPanel>
+                </ScrollViewer>
+            </TabItem>
+            <TabItem x:Name="LibraryTab" Header="录音库">
+                <Grid Margin="0,6,0,0" TextElement.FontWeight="Normal" TextElement.Foreground="#182C30">
+                    <Grid.RowDefinitions>
+                        <RowDefinition Height="Auto"/><RowDefinition Height="Auto"/>
+                        <RowDefinition Height="*"/><RowDefinition Height="Auto"/>
+                    </Grid.RowDefinitions>
+                    <DockPanel Margin="0,0,0,12">
+                        <Button DockPanel.Dock="Right" x:Name="RefreshLibrary" Content="刷新列表" Click="OnRefresh" Margin="10,0,0,0"/>
+                        <TextBox x:Name="Search" DockPanel.Dock="Right" Width="205" Padding="8,6" VerticalContentAlignment="Center"
+                                 AutomationProperties.Name="搜索录音" ToolTip="按录音名称或日期筛选" TextChanged="OnSearch"/>
+                        <TextBlock DockPanel.Dock="Right" Text="搜索" VerticalAlignment="Center" Margin="0,0,8,0"/>
+                        <TextBlock Style="{StaticResource Heading}" Text="录音库" VerticalAlignment="Center" Margin="0"/>
+                    </DockPanel>
+                    <Border Grid.Row="1" Style="{StaticResource Card}" Padding="14,10">
+                        <StackPanel>
+                            <DockPanel>
+                                <Button x:Name="ChooseArchive" Content="选择同步目录…" DockPanel.Dock="Right" Click="OnChooseArchive" Padding="10,5"/>
+                                <TextBlock x:Name="ArchivePath" Margin="0,0,8,0" VerticalAlignment="Center" TextTrimming="CharacterEllipsis"/>
+                            </DockPanel>
+                            <DockPanel Margin="0,6,0,0">
+                                <Button x:Name="ChooseDrop" Content="启用同步后投递…" DockPanel.Dock="Right" Click="OnChooseDrop" Padding="10,5"/>
+                                <Button x:Name="StopDrop" Content="关闭投递" DockPanel.Dock="Right" Click="OnStopDrop" Padding="10,5" Margin="0,0,8,0"/>
+                                <Button x:Name="RetryDrop" Content="重试投递" DockPanel.Dock="Right" Click="OnRetryDrop" Padding="10,5" Margin="0,0,8,0"/>
+                                <TextBlock x:Name="DropPath" Margin="0,0,8,0" VerticalAlignment="Center" Foreground="#526968" TextTrimming="CharacterEllipsis"/>
+                            </DockPanel>
+                        </StackPanel>
+                    </Border>
+                    <Border Grid.Row="2" Style="{StaticResource Card}" Padding="0" ClipToBounds="True">
+                        <Grid>
+                            <DataGrid x:Name="Recordings" IsReadOnly="True" SelectionMode="Extended" SelectionUnit="FullRow"
+                                AutoGenerateColumns="False" CanUserAddRows="False" CanUserReorderColumns="False" CanUserResizeRows="False"
+                                SelectionChanged="OnSelectionChanged" AutomationProperties.Name="设备录音"
+                                HeadersVisibility="Column" GridLinesVisibility="Horizontal" HorizontalGridLinesBrush="#E8EFED"
+                                BorderThickness="0" Background="White" RowHeight="38" ColumnHeaderHeight="34" Margin="4">
+                                <DataGrid.Columns>
+                                    <DataGridTextColumn Header="录音名称" Binding="{Binding Filename}" Width="*"/>
+                                    <DataGridTextColumn Header="录制时间" Binding="{Binding Created}" Width="164"/>
+                                    <DataGridTextColumn Header="时长" Binding="{Binding Length}" Width="82"/>
+                                    <DataGridTextColumn Header="大小" Binding="{Binding Description}" Width="102"/>
+                                </DataGrid.Columns>
+                            </DataGrid>
+                            <TextBlock x:Name="LibraryEmpty" Foreground="#526968" TextWrapping="Wrap" Margin="12,35,12,0" VerticalAlignment="Center" HorizontalAlignment="Center"/>
+                        </Grid>
+                    </Border>
+                    <DockPanel Grid.Row="3">
+                        <Button x:Name="SyncSelected" Style="{StaticResource Primary}" Content="同步所选" Click="OnSync" DockPanel.Dock="Right"/>
+                        <Button x:Name="CancelSync" Content="取消同步" Click="OnCancel" DockPanel.Dock="Right" Margin="0,0,10,0"/>
+                        <TextBlock x:Name="LibraryHint" Style="{StaticResource Body}" VerticalAlignment="Center" Margin="0,0,10,0" Text="按住 Ctrl 或 Shift 可多选。同步会保留 E1 原件。"/>
+                    </DockPanel>
+                </Grid>
+            </TabItem>
+            <TabItem x:Name="InputTab" Header="语音与按键">
+                <ScrollViewer VerticalScrollBarVisibility="Auto">
+                    <StackPanel Margin="0,6,6,0" TextElement.FontWeight="Normal" TextElement.Foreground="#182C30">
+                        <Border Style="{StaticResource Card}">
+                            <StackPanel>
+                                <TextBlock Style="{StaticResource Subhead}" Text="无线麦克风"/>
+                                <TextBlock Style="{StaticResource Body}" Text="在录音软件中选择 CABLE Output。待命只预先验证连接，点击「开始传音」后才会采集 E1 声音。"/>
+                                <DockPanel Margin="0,10,0,0">
+                                    <Button DockPanel.Dock="Right" x:Name="SendVoice" Style="{StaticResource Primary}" Content="开始传音" Click="OnSendVoice"/>
+                                    <Button DockPanel.Dock="Right" x:Name="ArmVoice" Content="开启待命" Click="OnArm" Margin="0,0,10,0"/>
+                                    <TextBlock x:Name="VoiceHint" Style="{StaticResource Body}" VerticalAlignment="Center" Margin="0,0,12,0"/>
+                                </DockPanel>
+                            </StackPanel>
+                        </Border>
+                        <Border Style="{StaticResource Card}">
+                            <StackPanel>
+                                <DockPanel Margin="0,0,0,6">
+                                    <Button x:Name="ToggleKeys" DockPanel.Dock="Right" Content="开启按键接管" Click="OnToggleKeys"/>
+                                    <Button x:Name="ResetKeys" DockPanel.Dock="Right" Content="恢复默认" Margin="0,0,10,0" Click="OnResetKeys"/>
+                                    <StackPanel Margin="0,0,12,0">
+                                        <TextBlock Style="{StaticResource Subhead}" Text="实体按键"/>
+                                        <TextBlock x:Name="KeysHint" Style="{StaticResource Body}"/>
+                                    </StackPanel>
+                                </DockPanel>
+                                <Grid x:Name="KeyEditor" Margin="0,4,0,8">
+                                    <Grid.ColumnDefinitions>
+                                        <ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/><ColumnDefinition Width="88"/>
+                                    </Grid.ColumnDefinitions>
+                                    <Grid.RowDefinitions>
+                                        <RowDefinition Height="Auto"/><RowDefinition Height="Auto"/><RowDefinition Height="Auto"/>
+                                        <RowDefinition Height="Auto"/><RowDefinition Height="Auto"/>
+                                    </Grid.RowDefinitions>
+                                    <TextBlock Text="录音与暂停" VerticalAlignment="Center"/>
+                                    <Button Grid.Column="1" Tag="4" x:Name="RecordKey" AutomationProperties.Name="录音与暂停快捷键" Style="{StaticResource KeyButton}"/>
+                                    <TextBlock Grid.Row="1" Text="STOP" VerticalAlignment="Center"/>
+                                    <Button Grid.Row="1" Grid.Column="1" Tag="3" x:Name="StopKey" AutomationProperties.Name="STOP 快捷键" Style="{StaticResource KeyButton}"/>
+                                    <TextBlock Grid.Row="2" Text="MARK" VerticalAlignment="Center"/>
+                                    <Button Grid.Row="2" Grid.Column="1" Tag="2" x:Name="MarkKey" AutomationProperties.Name="MARK 快捷键" Style="{StaticResource KeyButton}"/>
+                                    <TextBlock Grid.Row="3" Text="音量加" VerticalAlignment="Center"/>
+                                    <Button Grid.Row="3" Grid.Column="1" Tag="5" x:Name="VolumeUp" AutomationProperties.Name="音量加快捷键" Style="{StaticResource KeyButton}"/>
+                                    <Button Grid.Row="3" Grid.Column="2" x:Name="ClearUp" Tag="5" Content="清除" Click="OnClearKey" Margin="10,3,0,3"/>
+                                    <TextBlock Grid.Row="4" Text="音量减" VerticalAlignment="Center"/>
+                                    <Button Grid.Row="4" Grid.Column="1" Tag="6" x:Name="VolumeDown" AutomationProperties.Name="音量减快捷键" Style="{StaticResource KeyButton}"/>
+                                    <Button Grid.Row="4" Grid.Column="2" x:Name="ClearDown" Tag="6" Content="清除" Click="OnClearKey" Margin="10,3,0,3"/>
+                                </Grid>
+                                <TextBlock Style="{StaticResource Body}" Text="点击一个快捷键后输入新组合，按 Esc 取消。接管期间未映射的音量键也不会调节原机音量。"/>
+                            </StackPanel>
+                        </Border>
+                    </StackPanel>
+                </ScrollViewer>
+            </TabItem>
+            <TabItem x:Name="DiagnosisTab" Header="设备诊断">
                 <Grid TextElement.FontWeight="Normal" TextElement.Foreground="#182C30">
                     <Grid.RowDefinitions>
                         <RowDefinition Height="Auto"/>
@@ -159,7 +350,7 @@
                     </Border>
                     <DockPanel Grid.Row="2" Margin="0,16,0,0">
                         <Button x:Name="Run" DockPanel.Dock="Right" Background="#096B61" BorderBrush="#096B61"
-                                Foreground="White" Content="开始诊断" IsDefault="True" Click="OnRun"/>
+                                Foreground="White" Content="开始诊断" Click="OnRun"/>
                         <Button x:Name="Export" DockPanel.Dock="Right" Margin="0,0,10,0" Content="导出脱敏报告"
                                 Click="OnExport" IsEnabled="False"/>
                         <TextBlock x:Name="Progress" VerticalAlignment="Center" TextWrapping="Wrap" Margin="0,0,10,0"
@@ -171,9 +362,15 @@
                 <ScrollViewer VerticalScrollBarVisibility="Auto">
                     <StackPanel Margin="4,14">
                         <TextBlock Style="{StaticResource Heading}" Text="连接录音笔"/>
-                        <TextBlock Style="{StaticResource Body}" Text="用支持数据传输的 USB 线连接 E1，解锁设备并检查 USB 调试开关。只读检查不会请求授权，也不会更改驱动或影响设备文件。"/>
-                        <TextBlock Style="{StaticResource Heading}" Margin="0,28,0,8" Text="检查无线连接"/>
-                        <TextBlock Style="{StaticResource Body}" Text="如果这台电脑已有加密配对，请让 E1 与电脑连接同一 Wi-Fi。没有配对时，无线认证会显示「未测试」。"/>
+                        <TextBlock Style="{StaticResource Body}" Text="用 USB 数据线连接并解锁 E1。在「通用设置 → 关于本机」依次轻点「MAC 地址」8 次、「SN 号」3 次、「MAC 地址」2 次，再到「开发者模式 → 基本设置」打开 adb。"/>
+                        <TextBlock Style="{StaticResource Body}" Margin="0,6,0,0" Text="在设备页点击「检查 USB 与服务」，在 E1 上允许调试。选择安装后先核对计划，再确认。需要停用或移除服务时，请在原安装电脑上重新检查 USB。操作期间不要拔线。"/>
+                        <TextBlock Style="{StaticResource Heading}" Margin="0,20,0,8" Text="已有配对或更换了网络"/>
+                        <TextBlock Style="{StaticResource Body}" Text="让电脑和 E1 连接同一 Wi-Fi。换网后找不到设备时，接上数据线并重新检查 USB。换电脑时可通过可信方式导入原电脑的 wifi-session.json，核对指纹。文件包含连接凭据，请勿上传或分享。"/>
+                        <TextBlock Style="{StaticResource Body}" Margin="0,6,0,0" Text="自动校时默认关闭，仅作用于当前配对。需要撤销时，在校时后 30 分钟内保持设备服务运行，点击「撤销校时」。"/>
+                        <TextBlock Style="{StaticResource Heading}" Margin="0,20,0,8" Text="保存录音"/>
+                        <TextBlock Style="{StaticResource Body}" Text="在录音库选择同步目录，选中录音后开始同步。E1 原件保留。可另选投递目录，自动复制本次新同步且已校验的录音。磁盘断开时重新连接原盘再重试。"/>
+                        <TextBlock Style="{StaticResource Heading}" Margin="0,20,0,8" Text="使用语音和按键"/>
+                        <TextBlock Style="{StaticResource Body}" Text="安装并配置虚拟声卡后，将接收应用的麦克风选为 CABLE Output。在本应用开启待命，再点击「开始传音」。按键接管独立开关，只向当前前台程序发送已配置的快捷键。锁屏或睡眠后需重新开启。"/>
                         <TextBlock Style="{StaticResource Heading}" Margin="0,28,0,8" Text="查看和保存结果"/>
                         <TextBlock Style="{StaticResource Body}" Text="在「设备诊断」中点击「开始诊断」。完成后可预览报告并另存为 JSON 文件。报告不会自动上传，也不包含录音内容、设备名称、地址或本机路径。"/>
                     </StackPanel>
@@ -183,12 +380,13 @@
                 <StackPanel Margin="4,14">
                     <TextBlock Style="{StaticResource Heading}" Text="E1 Local for Windows"/>
                     <TextBlock x:Name="VersionLabel" Style="{StaticResource Body}"/>
-                    <TextBlock Margin="0,20,0,0" Style="{StaticResource Body}" Text="当前开发版提供只读设备诊断。关闭窗口后可从通知区域重新打开，右键单击托盘图标即可退出。"/>
+                    <TextBlock Margin="0,20,0,0" Style="{StaticResource Body}" Text="Windows 开发预览版。关闭窗口后可从通知区域重新打开，右键单击托盘图标即可退出。"/>
                 </StackPanel>
             </TabItem>
         </TabControl>
-        <TextBlock Grid.Row="2" Margin="0,16,0,0" FontSize="12" Foreground="#516868"
-                   Text="所有检查均在本机完成。报告仅在手动保存时写入磁盘。"/>
+        <TextBlock x:Name="Feedback" Grid.Row="2" Margin="0,12,0,0" FontSize="13" Foreground="#516868"
+                   AutomationProperties.LiveSetting="Polite" TextWrapping="Wrap"
+                   Text="录音和诊断报告仅保存在本机，应用不会自动上传。"/>
     </Grid>
     </Border>
 </Window>

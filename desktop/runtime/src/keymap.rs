@@ -1,4 +1,6 @@
 mod voice_shortcuts;
+#[cfg(any(windows, test))]
+pub(crate) mod windows;
 use voice_shortcuts::VoiceShortcuts;
 
 use crate::microphone::{InputOwner, MicSnapshot, MicrophoneManager};
@@ -171,7 +173,10 @@ pub struct KeyManager {
     gate: Arc<crate::operation::OperationGate>,
     mode: KeyMode,
 }
+#[cfg(not(windows))]
 const DEVICE_RECORDING: &str = "请先停止原机录音，Mac 会自动重连按键。";
+#[cfg(windows)]
+const DEVICE_RECORDING: &str = "请先停止原机录音，再开启按键接管。";
 
 fn key_open_message(error: e1_desktop_core::Error) -> &'static str {
     match error {
@@ -207,6 +212,14 @@ impl KeyManager {
         Self::with_mode(mic, gate, KeyMode::VoiceShortcuts)
     }
 
+    #[cfg(any(windows, test))]
+    pub(crate) fn for_windows(
+        mic: MicrophoneManager,
+        gate: Arc<crate::operation::OperationGate>,
+    ) -> Self {
+        Self::with_settings(mic, gate, KeyMode::VoiceShortcuts, Settings::default())
+    }
+
     fn with_mode(
         mic: MicrophoneManager,
         gate: Arc<crate::operation::OperationGate>,
@@ -219,6 +232,15 @@ impl KeyManager {
                 .and_then(|b| serde_json::from_slice::<Settings>(&b).ok())
                 .filter(|s| s.validate().is_ok())
         });
+        Self::with_settings(mic, gate, mode, settings)
+    }
+
+    fn with_settings(
+        mic: MicrophoneManager,
+        gate: Arc<crate::operation::OperationGate>,
+        mode: KeyMode,
+        settings: Settings,
+    ) -> Self {
         Self {
             inner: Arc::new(Mutex::new(Inner {
                 snapshot: Snapshot {
@@ -228,7 +250,7 @@ impl KeyManager {
                     message: "按键映射未开启。".into(),
                     last_key: None,
                     settings,
-                    supported: cfg!(target_os = "macos"),
+                    supported: cfg!(any(windows, target_os = "macos")),
                     accessibility_granted: keyboard::trusted(),
                 },
                 cancel: Arc::new(AtomicBool::new(false)),
@@ -306,13 +328,32 @@ impl KeyManager {
         }
     }
     pub fn enable(&self) -> Result<Snapshot, String> {
+        self.enable_bound(None)
+    }
+
+    #[cfg(any(windows, test))]
+    pub(crate) fn enable_windows(
+        &self,
+        setup: String,
+        profile: windows::Profile,
+    ) -> Result<(), String> {
+        self.enable_bound(Some((setup, profile.settings()?)))
+            .map(|_| ())
+    }
+
+    fn enable_bound(&self, profile: Option<(String, Settings)>) -> Result<Snapshot, String> {
         let mut inner = self.inner.lock().unwrap();
         if inner.snapshot.active {
             return Err("按键映射已开启或正在收尾。".into());
         }
-        if !cfg!(target_os = "macos") {
-            return Err("当前按键映射仅实现 macOS；Windows 待实现。".into());
-        }
+        let setup = match profile {
+            Some((setup, settings)) if cfg!(windows) && self.mode == KeyMode::VoiceShortcuts => {
+                inner.snapshot.settings = settings;
+                Some(setup)
+            }
+            None if cfg!(target_os = "macos") => None,
+            _ => return Err("请先确认当前设备和按键设置。".into()),
+        };
         if self.mode != KeyMode::VoiceShortcuts && self.mic.snapshot().active {
             return Err("请先停止麦克风，再开启按键映射。".into());
         }
@@ -360,7 +401,7 @@ impl KeyManager {
             .spawn(move || {
                 let _lease = lease;
                 if manager.mode == KeyMode::VoiceShortcuts {
-                    manager.run_shortcuts(cancel);
+                    manager.run_shortcuts(cancel, setup.as_deref());
                 } else {
                     manager.run(settings, cancel);
                 }
@@ -376,10 +417,17 @@ impl KeyManager {
     fn open_keys(
         &self,
         cancel: &AtomicBool,
+        setup: Option<&str>,
     ) -> Result<Option<(e1_desktop_core::Client, e1_desktop_core::KeyStream)>, String> {
         let path = crate::connection::default_pairing_path().ok_or("没有已配对的录音笔。")?;
-        let client =
-            crate::connection::microphone_client(&path, &|| cancel.load(Ordering::Acquire))?;
+        let cancelled = || cancel.load(Ordering::Acquire);
+        let client = match setup {
+            #[cfg(any(windows, test))]
+            Some(id) => crate::connection::windows::bound(&path, id)?.input(&cancelled)?,
+            None => crate::connection::microphone_client(&path, &cancelled)?,
+            #[cfg(not(any(windows, test)))]
+            Some(_) => return Err("配对不可用。".into()),
+        };
         if cancel.load(Ordering::Acquire) {
             return Ok(None);
         }
@@ -403,12 +451,12 @@ impl KeyManager {
         Ok(Some((client, stream)))
     }
 
-    fn run_shortcuts(&self, cancel: Arc<AtomicBool>) {
+    fn run_shortcuts(&self, cancel: Arc<AtomicBool>, setup: Option<&str>) {
+        let mut mapping = voice_shortcuts::Mapping::new(keyboard::emit);
         let result = (|| -> Result<(), String> {
-            let Some((_, mut stream)) = self.open_keys(&cancel)? else {
+            let Some((_, mut stream)) = self.open_keys(&cancel, setup)? else {
                 return Ok(());
             };
-            let mut mapping = voice_shortcuts::Mapping::new(keyboard::emit);
             while !cancel.load(Ordering::Acquire) {
                 let event = stream.next_event().map_err(|_| {
                     #[cfg(voice_logs)]
@@ -432,12 +480,15 @@ impl KeyManager {
                     crate::input_changed();
                 }
             }
-            // Mapping drops before reporting idle. All held keys are released
-            // even when the connection ends without a physical release edge.
             Ok(())
         })();
+        // Explicit user cancellation must not hide a failed key release.
+        let cleanup = mapping.finish();
         let was_cancelled = cancel.swap(true, Ordering::AcqRel);
-        self.report_stopped(result, was_cancelled);
+        match cleanup {
+            Err(reason) => self.report_stopped(Err(reason.into()), false),
+            Ok(()) => self.report_stopped(result, was_cancelled),
+        }
     }
 
     fn run(&self, settings: Settings, cancel: Arc<AtomicBool>) {
@@ -447,7 +498,7 @@ impl KeyManager {
         let mut pending = PendingPress::default();
         let mut down = BTreeSet::new();
         let result = (|| -> Result<(), String> {
-            let Some((client, mut stream)) = self.open_keys(&cancel)? else {
+            let Some((client, mut stream)) = self.open_keys(&cancel, None)? else {
                 return Ok(());
             };
             // A separate, bounded reader keeps the recorder heartbeat live
@@ -893,7 +944,7 @@ mod keyboard {
 #[cfg(not(target_os = "macos"))]
 mod keyboard {
     pub fn trusted() -> bool {
-        false
+        cfg!(windows)
     }
     pub fn post(_: u16, _: bool) -> bool {
         false
@@ -901,6 +952,9 @@ mod keyboard {
     pub fn send(_: &super::Shortcut) -> bool {
         false
     }
+    #[cfg(windows)]
+    pub(super) use super::windows::emit;
+    #[cfg(not(windows))]
     pub(super) fn emit(_: u16, _: bool, _: u64) -> bool {
         false
     }

@@ -8,10 +8,16 @@ export = runpy.run_path(str(ROOT / 'desktop/macos/Tools/export_source.py'))
 
 
 class WindowsSource(unittest.TestCase):
+    def test_windows_developer_guide(self):
+        path = 'docs/development/native-windows.md'
+        self.assertTrue(export['selected'](path))
+        export['validate'](path, '100644', (ROOT / path).read_bytes())
+
     def test_host_and_verification_sources(self):
         for name in ('Host/E1Local.csproj', 'Host/app.manifest', 'Host/App.xaml', 'Host/App.xaml.cs',
                      'Host/MainWindow.xaml', 'Host/MainWindow.xaml.cs', 'Host/Native.cs',
-                     'Host/Diagnostics.cs', 'Tests/Contract.csproj', 'Tests/Contract.cs',
+                     'Host/Diagnostics.cs', 'Host/Desktop.cs', 'Host/Delivery.cs', 'Host/Workspace.cs',
+                     'Host/Shortcuts.cs', 'Tests/Contract.csproj', 'Tests/Contract.cs',
                      'Tests/test_windows_source.py', 'Tests/Smoke.csproj', 'Tests/Smoke.cs'):
             path = 'desktop/windows/' + name
             self.assertTrue(export['selected'](path), name)

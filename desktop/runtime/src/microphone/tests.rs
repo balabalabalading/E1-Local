@@ -213,6 +213,14 @@ fn exit_uses_immediate_stop_and_never_restarts_capture() {
 
 #[test]
 fn speakers_and_missing_formats_are_not_supported_virtual_routes() {
+    assert!(
+        !choice(
+            device("speaker", "Speakers (CABLE Input Monitor)"),
+            "windows"
+        )
+        .supported
+    );
+    assert!(!choice(device("other", "CABLE Input 2"), "windows").supported);
     assert!(!choice(device("speaker", "MacBook Speakers"), "macos").supported);
     assert!(choice(device("blackhole", "BlackHole 2ch"), "macos").supported);
     assert!(

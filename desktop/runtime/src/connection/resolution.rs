@@ -132,7 +132,25 @@ impl EndpointResolver {
             cancelled,
             |candidate| self.resolve_wifi(candidate, cached, cancelled),
         );
-        #[cfg(not(target_os = "macos"))]
+        #[cfg(windows)]
+        {
+            let _ = for_input;
+            let first = super::windows::HINTS
+                .lock()
+                .unwrap()
+                .preferred(&self.pairing, cached);
+            let client = self.resolve_wifi(first, cached, cancelled)?;
+            if let (Some(id), std::net::IpAddr::V4(host)) =
+                (self.pairing.fingerprint.as_deref(), client.address().ip())
+            {
+                super::windows::HINTS
+                    .lock()
+                    .unwrap()
+                    .remember_usb(&self.pairing, id, host);
+            }
+            Ok(client)
+        }
+        #[cfg(not(any(windows, target_os = "macos")))]
         {
             let _ = for_input;
             self.resolve_wifi(cached, cached, cancelled)

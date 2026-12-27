@@ -1,9 +1,12 @@
 //! Only implemented capabilities are reachable through the Windows ABI.
+use crate::microphone::cable_endpoint;
 use crate::{connection, operation::OperationGate, usb_setup::AdbStatus};
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use std::sync::{Arc, OnceLock};
 use std::time::{Duration, Instant};
+mod desktop;
+use desktop::Desktop;
 
 const ABI: u32 = 1;
 
@@ -15,6 +18,7 @@ enum Request {
     SuspendInputs {},
     ResumeInputs {},
     Shutdown {},
+    Desktop { command: desktop::Command },
 }
 
 #[derive(Serialize)]
@@ -45,14 +49,6 @@ enum Capture {
     Unavailable,
 }
 
-fn cable_endpoint(name: &str, expected: &str) -> bool {
-    let label = name.trim().to_ascii_lowercase();
-    label == expected
-        || label
-            .strip_prefix(expected)
-            .is_some_and(|s| s.starts_with(" ("))
-}
-
 fn classify(devices: &[e1_audio::OutputDevice]) -> Render {
     let mut result = Render::Missing;
     for device in devices {
@@ -73,7 +69,7 @@ fn report(adb: AdbStatus, wifi: Wifi, render: Render, capture: Capture, elapsed:
 }
 
 #[cfg(windows)]
-fn local_file(path: &std::path::Path) -> bool {
+pub(crate) fn local_file(path: &std::path::Path) -> bool {
     use std::os::windows::fs::MetadataExt;
     // Never follow a junction or symlink in the local E1 directory.
     let regular = |p: &std::path::Path, dir| match p.symlink_metadata() {
@@ -84,7 +80,7 @@ fn local_file(path: &std::path::Path) -> bool {
 }
 
 #[cfg(not(windows))]
-fn local_file(_: &std::path::Path) -> bool {
+pub(crate) fn local_file(_: &std::path::Path) -> bool {
     true
 }
 
@@ -155,20 +151,26 @@ fn run(
             crate::input_changed();
             return Ok(report);
         }
-        Request::SuspendInputs {} => gate.suspend_inputs(true),
+        Request::Desktop { command } => return Desktop::shared().execute(command),
+        Request::SuspendInputs {} => {
+            gate.suspend_inputs(true);
+            Desktop::shared().pause(false);
+        }
         Request::ResumeInputs {} => gate.suspend_inputs(false),
-        Request::Shutdown {} => gate.close(),
+        Request::Shutdown {} => {
+            gate.close();
+            Desktop::shared().pause(true);
+        }
     }
     Ok(json!({
-        "abi":ABI, "capabilities":["diagnose"], "busy":gate.busy(),
+        "abi":ABI, "capabilities":["diagnose","desktop"], "busy":gate.busy(),
         "inputsBlocked":gate.inputs_blocked(), "closing":gate.closing()
     }))
 }
 
 pub(crate) fn dispatch(bytes: &[u8]) -> Result<Value, String> {
-    static GATE: OnceLock<Arc<OperationGate>> = OnceLock::new();
     let request: Request = serde_json::from_slice(bytes).map_err(|_| "请求参数无效。")?;
-    run(GATE.get_or_init(Default::default), request, probe)
+    run(&Desktop::shared().archive.gate(), request, probe)
 }
 
 #[cfg(test)]

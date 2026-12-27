@@ -5,6 +5,21 @@ use std::thread;
 use std::time::{Duration, Instant};
 
 #[test]
+fn queued_windows_cancel_cannot_cancel_the_next_recording_batch() {
+    let folder = tempfile::tempdir().unwrap();
+    let manager = JobManager::new(folder.path().to_owned(), None);
+    let first = manager.begin(vec![1]).unwrap();
+    manager.cancel_run(Some(first.id));
+    assert!(first.cancelled.load(Ordering::Acquire));
+    let old_id = first.id;
+    manager.fail(old_id, "cancelled", true);
+    drop(first);
+    let second = manager.begin(vec![2]).unwrap();
+    manager.cancel_run(Some(old_id));
+    assert!(!second.cancelled.load(Ordering::Acquire));
+}
+
+#[test]
 fn single_job_gate_and_cancel_keep_remaining_items_retryable() {
     let directory = tempfile::tempdir().unwrap();
     let manager = JobManager::new(directory.path().to_path_buf(), None);
@@ -59,6 +74,34 @@ struct Fixture {
     stopped: Arc<AtomicBool>,
     commands: Arc<Mutex<Vec<String>>>,
     worker: Option<thread::JoinHandle<()>>,
+}
+
+#[test]
+fn windows_sync_rejects_reused_ids_before_stat_or_writing_any_files() {
+    let fixture = Fixture::new(b"fixture".to_vec(), false);
+    let folder = tempfile::tempdir().unwrap();
+    let manager = JobManager::new(folder.path().to_owned(), None);
+    let mut selected = fixture.client().list_recordings().unwrap().items;
+    selected[1].filename = "old.mp3".into();
+    let run = manager
+        .begin_selected(folder.path().to_owned(), selected)
+        .unwrap();
+    run_batch(
+        &manager,
+        &run,
+        &fixture.client(),
+        &"ab".repeat(32),
+        options(),
+    );
+    assert_eq!(manager.snapshot().state, "failed");
+    assert!(manager.snapshot().files.is_empty());
+    assert!(fixture
+        .commands
+        .lock()
+        .unwrap()
+        .iter()
+        .all(|cmd| cmd == "LIST"));
+    assert_eq!(fs::read_dir(folder.path()).unwrap().count(), 0);
 }
 
 impl Fixture {

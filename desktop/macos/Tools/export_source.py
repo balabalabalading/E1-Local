@@ -15,10 +15,11 @@ VIDEO = 'desktop/macos/Resources/usb-guide.mp4'
 VIDEO_HASH = '28c8cd8414407bf7697f854263322023fbef211287bc9df4317b254e9725f07e'
 BUG_TEMPLATES = {'.github/ISSUE_TEMPLATE/bug_report.yml', '.github/ISSUE_TEMPLATE/bug_report.md'}
 WINDOWS_BUILD = {'.gitattributes', '.github/workflows/native-windows.yml', 'global.json'}
-WINDOWS_SOURCE = {
+WINDOWS_SOURCE = {'docs/development/native-windows.md'} | {
     'desktop/windows/Host/' + name for name in (
         'E1Local.csproj', 'app.manifest', 'App.xaml', 'App.xaml.cs', 'MainWindow.xaml',
-        'MainWindow.xaml.cs', 'Native.cs', 'Diagnostics.cs',
+        'MainWindow.xaml.cs', 'Native.cs', 'Diagnostics.cs', 'Desktop.cs',
+        'Delivery.cs', 'Workspace.cs', 'Shortcuts.cs',
     )
 } | {
     'desktop/windows/Tests/' + name for name in (

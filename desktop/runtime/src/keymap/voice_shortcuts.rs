@@ -261,10 +261,22 @@ struct Stroke {
     trace: crate::voice_log::Trace,
 }
 
+#[cfg(windows)]
+const PRESS_FAILURE: &str =
+    "无法发送快捷键。请松开冲突的按键，并确认目标应用没有以管理员身份运行。";
+#[cfg(not(windows))]
+const PRESS_FAILURE: &str = "发送快捷键失败，请检查辅助功能权限。";
+const RELEASE_FAILURE: &str = if cfg!(windows) {
+    "未能释放快捷键，请手动按下并松开相应按键。"
+} else {
+    "释放快捷键失败，请检查辅助功能权限。"
+};
+
 pub(super) struct Mapping<Emit: FnMut(u16, bool, u64) -> bool> {
     down: BTreeSet<u16>,
     // Keep the actual keys pressed, even if settings change before key-up.
     held: Vec<Stroke>,
+    pending_release: Vec<u16>,
     emit: Emit,
 }
 
@@ -273,6 +285,7 @@ impl<Emit: FnMut(u16, bool, u64) -> bool> Mapping<Emit> {
         Self {
             down: BTreeSet::new(),
             held: Vec::new(),
+            pending_release: Vec::new(),
             emit,
         }
     }
@@ -327,7 +340,7 @@ impl<Emit: FnMut(u16, bool, u64) -> bool> Mapping<Emit> {
         if !allowed() {
             #[cfg(voice_logs)]
             dispatch("permission_denied");
-            return Err("发送快捷键失败，请检查辅助功能权限。");
+            return Err(PRESS_FAILURE);
         }
         let Some(shortcut) = shortcuts.get(&code) else {
             #[cfg(voice_logs)]
@@ -351,7 +364,7 @@ impl<Emit: FnMut(u16, bool, u64) -> bool> Mapping<Emit> {
                     #[cfg(voice_logs)]
                     dispatch("press_failed");
                     let _ = self.release(index, true);
-                    return Err("发送快捷键失败，请检查辅助功能权限。");
+                    return Err(PRESS_FAILURE);
                 }
             }
         }
@@ -380,6 +393,7 @@ impl<Emit: FnMut(u16, bool, u64) -> bool> Mapping<Emit> {
                 let flags = self.flags();
                 if !(self.emit)(key, false, flags) && !(self.emit)(key, false, flags) {
                     released = false;
+                    self.pending_release.push(key);
                 }
             }
         }
@@ -395,16 +409,28 @@ impl<Emit: FnMut(u16, bool, u64) -> bool> Mapping<Emit> {
             },
         );
         if !released {
-            return Err("释放快捷键失败，请检查辅助功能权限。");
+            return Err(RELEASE_FAILURE);
         }
         Ok(())
+    }
+
+    pub(super) fn finish(&mut self) -> Result<(), &'static str> {
+        while !self.held.is_empty() {
+            let _ = self.release(self.held.len() - 1, true);
+        }
+        // A failed up event is retried once more after all other keys are up.
+        let mut result = Ok(());
+        for key in std::mem::take(&mut self.pending_release) {
+            if !(self.emit)(key, false, 0) {
+                result = Err(RELEASE_FAILURE);
+            }
+        }
+        result
     }
 }
 impl<Emit: FnMut(u16, bool, u64) -> bool> Drop for Mapping<Emit> {
     fn drop(&mut self) {
-        while !self.held.is_empty() {
-            let _ = self.release(self.held.len() - 1, true);
-        }
+        let _ = self.finish();
     }
 }
 

@@ -28,7 +28,7 @@ fn choice(device: e1_audio::OutputDevice, platform: &str) -> OutputChoice {
     let name = device.name.to_ascii_lowercase();
     let virtual_device = match platform {
         "macos" => name.contains("blackhole"),
-        "windows" => name.contains("cable input"),
+        "windows" => cable_endpoint(&name, "cable input"),
         _ => false,
     };
     let supported = virtual_device && device.format.is_some();
@@ -50,6 +50,14 @@ fn choice(device: e1_audio::OutputDevice, platform: &str) -> OutputChoice {
             "受支持的虚拟输出；仍需实际应用收音验收。"
         },
     }
+}
+
+pub(crate) fn cable_endpoint(name: &str, expected: &str) -> bool {
+    let label = name.trim().to_ascii_lowercase();
+    label == expected
+        || label
+            .strip_prefix(expected)
+            .is_some_and(|s| s.starts_with(" ("))
 }
 
 struct CaptureSession {
@@ -321,6 +329,26 @@ impl MicrophoneManager {
         });
         let platform = Arc::new(NativePlatform { gate: gate.clone() });
         Self::new(gate, platform, preferences)
+    }
+
+    #[cfg(any(windows, test))]
+    pub(crate) fn for_windows(gate: Arc<OperationGate>) -> Self {
+        Self::new(gate.clone(), Arc::new(NativePlatform { gate }), None)
+    }
+
+    #[cfg(any(windows, test))]
+    pub(crate) fn select_cable(&self) -> Result<(), String> {
+        let outputs = self.refresh_outputs()?.outputs;
+        let mut candidates = outputs
+            .iter()
+            .filter(|o| o.supported && cable_endpoint(&o.name, "cable input"));
+        let choice = candidates
+            .next()
+            .ok_or("没有找到受支持的 CABLE Input，请检查虚拟声卡。")?;
+        if candidates.next().is_some() {
+            return Err("发现多个 CABLE Input，无法确认使用哪个通道。".into());
+        }
+        self.select_output(&choice.id).map(|_| ())
     }
     pub fn snapshot(&self) -> MicSnapshot {
         let controller = self
