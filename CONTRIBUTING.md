@@ -10,7 +10,7 @@
 
 ## 在 Mac 上验证
 
-使用 Apple 芯片 Mac、Xcode 的 Swift 6 工具链、Rust 1.95.0 和 Python 3.11 或更新版本。首次构建需要下载锁定的源码包，详见[开发说明](docs/native-macos.md#本地构建)。
+使用 Apple 芯片 Mac、Xcode 的 Swift 6 工具链、Rust 1.95.0 和 Python 3.11 或更新版本。首次构建需要下载锁定的源码包，详见[开发说明](docs/development/native-macos.md#本地构建)。
 
 ```sh
 desktop/macos/test-runtime.sh
@@ -19,7 +19,7 @@ desktop/macos/build.sh --release
 E1_TEST_APP="$PWD/desktop/macos/target/release/E1 Local.app" python3.11 desktop/macos/Tests/test_release.py
 ```
 
-日常开发使用 `desktop/macos/build.sh`，默认生成含[本机语音日志](docs/native-macos.md#debug-语音日志)的 Debug 应用。发行验证必须显式选择 `--release`。
+日常开发使用 `desktop/macos/build.sh`，默认生成含[本机语音日志](docs/development/native-macos.md#debug-语音日志)的 Debug 应用。发行验证必须显式选择 `--release`。
 
 ### CI 和本地验收范围
 

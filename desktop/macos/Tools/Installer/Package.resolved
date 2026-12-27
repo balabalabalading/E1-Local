@@ -1,0 +1,13 @@
+{
+  "pins" : [
+    {
+      "identity" : "dsstorekit",
+      "kind" : "remoteSourceControl",
+      "location" : "https://github.com/chocoford/DSStoreKit.git",
+      "state" : {
+        "revision" : "a04cbdaf9c7294e045dc437e92d03bb709a5c335"
+      }
+    }
+  ],
+  "version" : 2
+}

@@ -52,6 +52,10 @@ struct KeySettingsView: View {
                 shortcutRow(.stop)
                 Divider().gridCellUnsizedAxes(.horizontal)
                 shortcutRow(.hold)
+                Divider().gridCellUnsizedAxes(.horizontal)
+                shortcutRow(.volumeUp)
+                Divider().gridCellUnsizedAxes(.horizontal)
+                shortcutRow(.volumeDown)
             }
             Button("恢复默认快捷键") { save(.defaults) }
                 .disabled(savingUnavailable || mappings == .defaults)
@@ -65,7 +69,7 @@ struct KeySettingsView: View {
         GridRow {
             Text(action.button).font(Theme.heading)
                 .frame(maxWidth: .infinity, alignment: .leading)
-            Text(mappings[action].voiceLabel)
+            Text(mappings[action]?.voiceLabel ?? "未映射")
                 .font(.caption.monospaced()).multilineTextAlignment(.trailing)
                 .fixedSize(horizontal: false, vertical: true)
                 .padding(.horizontal, 6).padding(.vertical, 4)
@@ -78,12 +82,12 @@ struct KeySettingsView: View {
     }
 
     private func save(_ mappings: VoiceShortcutMappings) {
-        model.setVoiceShortcuts(toggle: mappings.toggle, hold: mappings.hold, stop: mappings.stop)
+        model.setVoiceShortcuts(mappings)
     }
 }
 
 private struct VoiceShortcutEditor: View {
-    private enum Kind: Hashable { case single, combination }
+    private enum Kind: Hashable { case unbound, single, combination }
 
     let action: VoiceShortcutAction
     let mappings: VoiceShortcutMappings
@@ -98,10 +102,10 @@ private struct VoiceShortcutEditor: View {
         self.action = action
         self.mappings = mappings
         self.save = save
-        let current = mappings[action]
+        let current = mappings[action] ?? Shortcut(key: action == .volumeUp ? 111 : 103, modifiers: [])
         let single = current.modifiers.isEmpty
         let defaults = VoiceShortcutMappings.defaults
-        _kind = State(initialValue: single ? .single : .combination)
+        _kind = State(initialValue: mappings[action] == nil ? .unbound : (single ? .single : .combination))
         _singleKey = State(initialValue: single ? current.key : defaults.hold.key)
         _mainKey = State(initialValue: single ? defaults.toggle.key : current.key)
         let modifierCodes = single ? defaults.toggle.modifiers : current.modifiers
@@ -120,7 +124,7 @@ private struct VoiceShortcutEditor: View {
     }
 
     var body: some View {
-        let updated = mappings.replacing(action, with: proposed)
+        let updated = mappings.replacing(action, with: kind == .unbound ? nil : proposed)
         let missingModifier = kind == .combination && proposed.modifiers.isEmpty
         VStack(alignment: .leading, spacing: 16) {
             VStack(alignment: .leading, spacing: 5) {
@@ -128,10 +132,13 @@ private struct VoiceShortcutEditor: View {
                 HelpText("选择按下该实体按键时要发送的快捷键。")
             }
             Picker("类型", selection: $kind) {
+                if action.optional { Text("未映射").tag(Kind.unbound) }
                 Text("单键").tag(Kind.single)
                 Text("组合键").tag(Kind.combination)
             }.pickerStyle(.segmented)
-            if kind == .single {
+            if kind == .unbound {
+                HelpText("Mac 接管按键时，此键不发送快捷键，也不会调节原机音量。")
+            } else if kind == .single {
                 keyPicker("按键", selection: $singleKey, choices: VoiceShortcutKeys.singles)
             } else {
                 Grid(alignment: .leading, horizontalSpacing: 20, verticalSpacing: 8) {
@@ -151,7 +158,7 @@ private struct VoiceShortcutEditor: View {
                 HelpText("组合键需要至少一个修饰键。")
             } else if updated.conflicts {
                 HelpText("不同实体按键需使用不同的快捷键。")
-            } else {
+            } else if kind != .unbound {
                 LabeledContent("快捷键", value: proposed.voiceLabel)
             }
             HStack {
@@ -162,7 +169,7 @@ private struct VoiceShortcutEditor: View {
                     dismiss()
                 }
                 .keyboardShortcut(.defaultAction)
-                .disabled(missingModifier || !proposed.isValidVoiceShortcut || updated.conflicts || updated == mappings)
+                .disabled(missingModifier || (kind != .unbound && !proposed.isValidVoiceShortcut) || updated.conflicts || updated == mappings)
             }
         }
         .padding(24).frame(width: 420)

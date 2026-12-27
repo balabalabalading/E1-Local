@@ -67,7 +67,9 @@ pub extern "C" fn e1_voice_log_flush() {
 #[serde(tag = "action", rename_all = "camelCase", deny_unknown_fields)]
 enum Request {
     Status,
-    Refresh,
+    Refresh {
+        clock: Option<connection::ClockRequest>,
+    },
     Link {
         preference: direct::Preference,
     },
@@ -114,6 +116,10 @@ enum Request {
         toggle: keymap::Shortcut,
         hold: keymap::Shortcut,
         stop: keymap::Shortcut,
+        #[serde(rename = "volumeUp")]
+        volume_up: Option<keymap::Shortcut>,
+        #[serde(rename = "volumeDown")]
+        volume_down: Option<keymap::Shortcut>,
     },
     KeysOn,
     KeysOff,
@@ -160,10 +166,12 @@ impl Runtime {
                 self.microphone.disarm();
                 direct::configure(preference);
             }
-            Refresh => {
+            Refresh { clock } => {
                 let _lease = self.archive.operation("connection")?;
                 let gate = self.archive.gate();
-                list = Some(connection::check_saved_connection(&|| gate.closing()));
+                list = Some(connection::refresh_with_clock(clock.as_ref(), &|| {
+                    gate.closing()
+                }));
             }
             Folder { path } => {
                 self.archive.set_directory(path)?;
@@ -261,9 +269,15 @@ impl Runtime {
                     );
                 }
             }
-            SetVoiceShortcuts { toggle, hold, stop } => {
-                self.keys.set_voice_shortcuts(toggle, hold, stop)?
-            }
+            SetVoiceShortcuts {
+                toggle,
+                hold,
+                stop,
+                volume_up,
+                volume_down,
+            } => self
+                .keys
+                .set_voice_shortcuts(toggle, hold, stop, volume_up, volume_down)?,
             KeysOn => {
                 self.keys.enable()?;
             }

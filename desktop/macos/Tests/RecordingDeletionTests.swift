@@ -180,7 +180,7 @@ private final class LocalTrashMoves: Sendable {
                              directory: directory ?? location.directory, message: "", currentFilename: "", state: "idle",
                              copied: 0, total: 0, files: []),
             microphone: Microphone(owner: nil, phase: "idle", message: "", remoteStop: "", active: false, error: false,
-                                   selectedOutputAvailable: false, prepared: false, preparedMs: nil,
+                                   selectedOutputAvailable: false, prepared: false, preparedMs: nil, prepareRetryMs: nil,
                                    audio: nil, outputs: [], selectedOutputId: nil),
             keys: Keys(settings: KeySettings(bindings: [:], trigger: 63, tapTrigger: nil, shortcuts: [:]),
                        active: false, accessibilityGranted: false, listening: false,

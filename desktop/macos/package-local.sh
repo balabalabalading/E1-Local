@@ -29,23 +29,12 @@ verify_developer_id() {
 verify_developer_id "$app"
 codesign --display --verbose=4 "$app" 2>&1 | grep 'flags=.*(runtime)' >/dev/null
 [[ "$(lipo -archs "$app/Contents/MacOS/E1Local")" == arm64 ]]
-ln -s /Applications "$stage/Applications"
-cp "$host/GettingStarted.txt" "$stage/使用指南.txt"
-hdiutil create -quiet -volname "E1 Local" -srcfolder "$stage" -format UDZO -fs HFS+ "$image"
+source "$host/Tools/installer.sh"
+build_layout
+create_installer "$stage" "$image"
 codesign --sign "$E1_SIGN_IDENTITY" --timestamp=none -i dev.e1local.companion.dmg "$image"
 verify_developer_id "$image"
-hdiutil verify "$image"
-mount=$(mktemp -d "$destination/.mount.XXXXXXXX")
-hdiutil attach -nobrowse -readonly -mountpoint "$mount" "$image"
-trap 'hdiutil detach "$mount" >/dev/null' EXIT
-verify_developer_id "$mount/E1 Local.app"
-[[ "$(readlink "$mount/Applications")" == /Applications ]]
-cmp "$mount/使用指南.txt" "$host/GettingStarted.txt"
-diff -qr "$app" "$mount/E1 Local.app"
-E1_TEST_APP="$mount/E1 Local.app" "$python" "$host/Tests/test_release.py"
-hdiutil detach "$mount"
-trap - EXIT
-rmdir "$mount"
+verify_installer "$image" "$app"
 # Preserve the verified matching bundle in a separate directory for local
 # testing. Only the new DMG and its checksum are installer assets.
 mv "$stage" "$destination/expanded"

@@ -1065,6 +1065,10 @@ fn matches_file(path: &Path, files: &[FileIdentity]) -> bool {
     })
 }
 
+pub(super) fn capture_idle() -> bool {
+    matches!(recordings_in_use(&[]), Ok(false))
+}
+
 #[cfg(target_os = "linux")]
 fn recordings_in_use(files: &[FileIdentity]) -> Result<bool, String> {
     // Device service runs as root and inspects all E1 processes. Linux unit

@@ -401,6 +401,20 @@ fn trigger_during_preauthentication_does_not_race_a_second_open_and_can_be_cance
 }
 
 #[test]
+fn failed_preparation_exposes_a_bounded_retry_delay_to_the_host() {
+    let (manager, _, _) = setup(Duration::ZERO, false);
+    let delay = || serde_json::to_value(manager.snapshot()).unwrap()["prepareRetryMs"].as_u64();
+    assert_eq!(delay(), Some(0));
+    manager.standby.lock().unwrap().retry_after = Some(Instant::now() + Duration::from_secs(15));
+    assert!(matches!(delay(), Some(1..=15000)));
+    manager.standby.lock().unwrap().retry_after = Some(Instant::now() - Duration::from_secs(1));
+    assert_eq!(delay(), Some(0));
+    manager.standby.lock().unwrap().retry_after = Some(Instant::now() + Duration::from_secs(15));
+    manager.request_exit();
+    assert_eq!(delay(), Some(0));
+}
+
+#[test]
 fn a_failed_prepare_does_not_consume_the_next_live_request() {
     let (manager, platform, _) = setup(Duration::ZERO, false);
     manager.select_output("virtual").unwrap();

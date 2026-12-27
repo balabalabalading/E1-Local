@@ -32,6 +32,132 @@ struct Destination: Codable, Hashable, Sendable {
     }
 }
 
+// Opt-in copies only. Pin both folders, stream into a private temporary file and
+// publish the complete, verified file without replacing an existing destination.
+struct RecordingDrop: Codable, Equatable, Sendable {
+    private struct Folder: Codable, Equatable, Sendable {
+        let location: Destination
+        let inode: ino_t
+        let volume: String
+
+        init(_ location: Destination) throws {
+            guard let info = location.mountedFolder(), let volume = location.volumeID,
+                  try location.folder.resourceValues(forKeys: [.volumeIsLocalKey]).volumeIsLocal == true
+            else { throw Failure.folder }
+            self.location = location
+            self.inode = info.st_ino
+            self.volume = volume
+        }
+
+        func descriptor() throws -> Int32 {
+            let fd = open(location.directory, O_RDONLY | O_NOFOLLOW | O_DIRECTORY | O_CLOEXEC)
+            guard fd >= 0 else { throw Failure.folder }
+            var actual = stat()
+            guard fstat(fd, &actual) == 0, actual.st_ino == inode, location.volumeID == volume,
+                  let current = location.mountedFolder(), current.st_dev == actual.st_dev,
+                  current.st_ino == inode else {
+                close(fd)
+                throw Failure.folder
+            }
+            return fd
+        }
+    }
+
+    enum Failure: LocalizedError {
+        case folder, source, conflict, copy
+        var errorDescription: String? {
+            switch self {
+            case .folder: "请选择与同步目录不同的本机文件夹，并确认两个目录仍在原位置。"
+            case .source: "同步副本已变化，未投递。"
+            case .conflict: "目标已有不同内容的同名文件，未覆盖。"
+            case .copy: "写入投递目录失败，请检查权限和剩余空间。"
+            }
+        }
+    }
+
+    private let input, output: Folder
+    var source: Destination { input.location }
+    var directory: String { output.location.directory }
+
+    init(source: Destination, folder: URL) throws {
+        input = try Folder(source)
+        output = try Folder(Destination(pair: source.pair, directory: folder.standardizedFileURL.path))
+        guard input.volume != output.volume || input.inode != output.inode else { throw Failure.folder }
+    }
+
+    struct Incomplete: LocalizedError {
+        let pending: [FinishedFile]
+        let reason: String
+        var errorDescription: String? { reason }
+    }
+
+    func deliver(_ files: [FinishedFile], from location: Destination) throws -> Int {
+        guard location == source else { throw Failure.folder }
+        let from = try input.descriptor()
+        defer { close(from) }
+        let to = try output.descriptor()
+        defer { close(to) }
+        var count = 0
+        var seen = Set<String>()
+        var pending: [FinishedFile] = []
+        var reason = ""
+        for file in files where file.imported && seen.insert(file.path).inserted {
+            try Task.checkCancellation()
+            do {
+                if try copy(file, from: from, to: to) { count += 1 }
+            } catch {
+                pending.append(file)
+                if reason.isEmpty { reason = error.localizedDescription }
+            }
+        }
+        if !pending.isEmpty { throw Incomplete(pending: pending, reason: reason) }
+        return count
+    }
+
+    private func copy(_ file: FinishedFile, from: Int32, to: Int32) throws -> Bool {
+        let name = file.url.lastPathComponent
+        guard source.file(named: name)?.path == file.path else { throw Failure.source }
+        let temp = ".e1-drop-\(UUID().uuidString).tmp"
+        let fd = openat(to, temp, O_WRONLY | O_CREAT | O_EXCL | O_NOFOLLOW | O_CLOEXEC, 0o600)
+        guard fd >= 0 else { throw Failure.copy }
+        defer { unlinkat(to, temp, 0) }
+        let handle = FileHandle(fileDescriptor: fd, closeOnDealloc: true)
+        try stream(from: from, name: name, expected: file.sha256, to: handle)
+        try handle.synchronize()
+        try handle.close()
+        try Task.checkCancellation()
+        close(try output.descriptor())
+        if renameatx_np(to, temp, to, name, UInt32(RENAME_EXCL)) == 0 { return true }
+        guard errno == EEXIST else { throw Failure.copy }
+        do { try stream(from: to, name: name, expected: file.sha256, to: nil) }
+        catch { throw Failure.conflict }
+        return false
+    }
+
+    private func stream(from dir: Int32, name: String, expected: String, to output: FileHandle?) throws {
+        let fd = openat(dir, name, O_RDONLY | O_NOFOLLOW | O_NONBLOCK | O_CLOEXEC)
+        guard fd >= 0 else { throw Failure.source }
+        let input = FileHandle(fileDescriptor: fd, closeOnDealloc: true)
+        defer { try? input.close() }
+        var info = stat()
+        guard fstat(fd, &info) == 0, info.st_mode & S_IFMT == S_IFREG, info.st_size > 0 else { throw Failure.source }
+        var hash = SHA256()
+        var remaining = info.st_size
+        while remaining > 0 {
+            try Task.checkCancellation()
+            guard let data = try input.read(upToCount: Int(min(remaining, 256 * 1024))), !data.isEmpty else {
+                throw Failure.source
+            }
+            hash.update(data: data)
+            try output?.write(contentsOf: data)
+            remaining -= Int64(data.count)
+        }
+        guard (try input.read(upToCount: 1))?.isEmpty != false,
+              hash.finalize().map({ String(format: "%02x", $0) }).joined() == expected
+        else { throw Failure.source }
+    }
+}
+
 struct LocalTrashRequest: Sendable, Equatable {
     let location: Destination
     let item: Recording
@@ -162,6 +288,8 @@ struct SyncBook: Codable, Sendable {
         }
     }
     private var copies: [Destination: [String: Copy]] = [:]
+    var recordingDrop: RecordingDrop?
+    var clockSetupID: String?
     private(set) var automatic: Destination?
     private var seen: Set<String> = []
     private var trashed: [Destination: Set<String>]?

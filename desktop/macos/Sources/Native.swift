@@ -37,10 +37,14 @@ struct Listing: Decodable, Sendable {
     let items: [Recording]
     let battery: Int?
     let trashSupported: Bool?
+    var availableBytes: UInt64? = nil
+    var clockUndo: UInt64? = nil
 }
 struct Connection: Decodable, Sendable {
     let state, message: String
     let recordings: Listing?
+    var clockMessage: String? = nil
+    var clockOutOfRange: Bool? = nil
 }
 struct Pairing: Decodable, Sendable {
     let state, message: String
@@ -90,6 +94,7 @@ struct Microphone: Decodable, Sendable {
     let phase, message, remoteStop: String
     let active, error, selectedOutputAvailable, prepared: Bool
     let preparedMs: UInt64?
+    let prepareRetryMs: UInt64?
     let audio: Audio?
     let outputs: [Output]
     let selectedOutputId: String?
@@ -103,6 +108,7 @@ struct Shortcut: Codable, Hashable, Sendable {
 struct SetVoiceShortcuts: Encodable, Sendable {
     let action = "setVoiceShortcuts"
     let toggle, hold, stop: Shortcut
+    let volumeUp, volumeDown: Shortcut?
 }
 struct KeySettings: Codable, Hashable, Sendable {
     var bindings: [String: String]
@@ -173,8 +179,13 @@ struct NativeFailure: LocalizedError, Decodable, Sendable {
         self.requiresTrashRefresh = requiresTrashRefresh
     }
 }
+struct ClockRequest: Encodable, Sendable {
+    let setupID: String
+    var undo: UInt64? = nil
+}
 struct Command: Encodable, Sendable {
     let action: String
+    var clock: ClockRequest?
     var preference: Route?
     var ids: [UInt64]?
     var id: UInt64?

@@ -9,18 +9,51 @@ use std::{
 pub(super) const MARK: u16 = 2;
 pub(super) const RECORD: u16 = 4;
 pub(super) const STOP: u16 = 3;
+const VOLUME_UP: u16 = 5;
+const VOLUME_DOWN: u16 = 6;
 const RETURN: u16 = 36;
 const FN_FLAG: u64 = 1 << 23;
 const INDEPENDENT_MODIFIERS: u64 = 0x1e0000;
 
 #[derive(Deserialize, Serialize)]
-#[serde(deny_unknown_fields)]
+#[serde(deny_unknown_fields, rename_all = "camelCase")]
 pub(super) struct VoiceShortcuts {
     pub(super) toggle: Shortcut,
     pub(super) hold: Shortcut,
     #[serde(default = "default_stop_shortcut")]
     pub(super) stop: Shortcut,
+    #[serde(default, skip_serializing)]
+    pub(super) volume_up: Option<Shortcut>,
+    #[serde(default, skip_serializing)]
+    pub(super) volume_down: Option<Shortcut>,
 }
+
+// Previous builds reject unknown fields in the shared three-button profile.
+#[derive(Deserialize, Serialize)]
+#[serde(deny_unknown_fields, rename_all = "camelCase")]
+struct VolumeShortcuts {
+    volume_up: Option<Shortcut>,
+    volume_down: Option<Shortcut>,
+}
+
+fn read_profile<T: serde::de::DeserializeOwned>(path: &Path) -> Option<T> {
+    if !std::fs::symlink_metadata(path.parent()?).ok()?.is_dir()
+        || !std::fs::symlink_metadata(path).ok()?.is_file()
+    {
+        return None;
+    }
+    let mut bytes = Vec::new();
+    std::fs::File::open(path)
+        .ok()?
+        .take(4097)
+        .read_to_end(&mut bytes)
+        .ok()?;
+    if bytes.len() > 4096 {
+        return None;
+    }
+    serde_json::from_slice(&bytes).ok()
+}
+
 fn default_stop_shortcut() -> Shortcut {
     Shortcut {
         key: RETURN,
@@ -40,28 +73,34 @@ impl Default for VoiceShortcuts {
                 modifiers: vec![],
             },
             stop: default_stop_shortcut(),
+            volume_up: None,
+            volume_down: None,
         }
     }
 }
 impl VoiceShortcuts {
     pub(super) fn load(path: Option<&Path>) -> Self {
-        path.and_then(|path| {
-            if !std::fs::symlink_metadata(path.parent()?).ok()?.is_dir()
-                || !std::fs::symlink_metadata(path).ok()?.is_file()
-            {
-                return None;
+        let Some(path) = path else {
+            return Self::default();
+        };
+        let Some(mut profile) = read_profile::<Self>(path).filter(|p| p.validate().is_ok()) else {
+            return Self::default();
+        };
+        if let Some(volume) =
+            read_profile::<VolumeShortcuts>(&path.with_file_name("volume-shortcuts.json"))
+        {
+            // An older build can change a base key to a previously unused chord.
+            // Preserve its edit and drop only the conflicting extra mapping.
+            profile.volume_up = volume.volume_up;
+            if profile.validate().is_err() {
+                profile.volume_up = None;
             }
-            let mut bytes = Vec::new();
-            std::fs::File::open(path)
-                .ok()?
-                .take(4097)
-                .read_to_end(&mut bytes)
-                .ok()?;
-            (bytes.len() <= 4096).then_some(bytes)
-        })
-        .and_then(|bytes| serde_json::from_slice::<Self>(&bytes).ok())
-        .filter(|shortcuts| shortcuts.validate().is_ok())
-        .unwrap_or_default()
+            profile.volume_down = volume.volume_down;
+            if profile.validate().is_err() {
+                profile.volume_down = None;
+            }
+        }
+        profile
     }
 
     pub(super) fn settings(self) -> Settings {
@@ -72,23 +111,35 @@ impl VoiceShortcuts {
         settings.shortcuts.insert(MARK, self.hold);
         settings.shortcuts.insert(RECORD, self.toggle);
         settings.shortcuts.insert(STOP, self.stop);
+        for (code, shortcut) in [(VOLUME_UP, self.volume_up), (VOLUME_DOWN, self.volume_down)] {
+            if let Some(shortcut) = shortcut {
+                settings.bindings.insert(code, Action::Shortcut);
+                settings.shortcuts.insert(code, shortcut);
+            }
+        }
         settings
     }
 
     fn validate(&self) -> Result<(), &'static str> {
-        if !valid(&self.toggle) || !valid(&self.hold) || !valid(&self.stop) {
-            return Err(
-                "快捷键无效。请选择受支持的单键，或用修饰键搭配字母、数字、空格或 F1–F12。",
-            );
-        }
-        let conflicts = |left: &Shortcut, right: &Shortcut| {
-            left.key == right.key && modifier_groups(left) == modifier_groups(right)
-        };
-        if conflicts(&self.toggle, &self.hold)
-            || conflicts(&self.toggle, &self.stop)
-            || conflicts(&self.hold, &self.stop)
+        let mut used = BTreeSet::new();
+        for shortcut in [
+            Some(&self.toggle),
+            Some(&self.hold),
+            Some(&self.stop),
+            self.volume_up.as_ref(),
+            self.volume_down.as_ref(),
+        ]
+        .into_iter()
+        .flatten()
         {
-            return Err("录音与暂停键、MARK 键和 STOP 键需要不同的快捷键。");
+            if !valid(shortcut) {
+                return Err(
+                    "快捷键无效。请选择受支持的单键，或用修饰键搭配字母、数字、空格或 F1–F12。",
+                );
+            }
+            if !used.insert((shortcut.key, modifier_groups(shortcut))) {
+                return Err("不同实体按键需要不同的快捷键。");
+            }
         }
         Ok(())
     }
@@ -99,29 +150,55 @@ impl VoiceShortcuts {
         let error = "无法保存按键映射。";
         let parent = path.parent().ok_or(error)?;
         prepare_private_directory(parent).map_err(|_| error)?;
-        match std::fs::symlink_metadata(path) {
-            Ok(metadata) if metadata.is_file() => {}
-            Err(failure) if failure.kind() == io::ErrorKind::NotFound => {}
-            _ => return Err(error.into()),
-        }
-        let nonce = getrandom::u64().map_err(|_| error)?;
-        let temp = path.with_extension(format!("json.{nonce:016x}.tmp"));
-        let mut options = std::fs::OpenOptions::new();
-        options.write(true).create_new(true);
-        #[cfg(unix)]
+        let volume_path = path.with_file_name("volume-shortcuts.json");
+        let volume = VolumeShortcuts {
+            volume_up: self.volume_up.clone(),
+            volume_down: self.volume_down.clone(),
+        };
+        let staged = stage_profile(path, &bytes)?;
+        if volume.volume_up.is_some()
+            || volume.volume_down.is_some()
+            || volume_path.symlink_metadata().is_ok()
         {
-            use std::os::unix::fs::OpenOptionsExt;
-            options.mode(0o600);
+            let staged_volume = stage_profile(
+                &volume_path,
+                &serde_json::to_vec(&volume).map_err(|_| error)?,
+            )?;
+            std::fs::rename(&staged_volume.0, volume_path).map_err(|_| error)?;
         }
-        let mut file = options.open(&temp).map_err(|_| error)?;
-        let written = file.write_all(&bytes).and_then(|_| file.sync_all());
-        drop(file);
-        if written.and_then(|()| std::fs::rename(&temp, path)).is_err() {
-            let _ = std::fs::remove_file(temp);
-            return Err(error.into());
-        }
-        Ok(())
+        std::fs::rename(&staged.0, path).map_err(|_| error.into())
     }
+}
+
+struct StagedProfile(PathBuf);
+impl Drop for StagedProfile {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_file(&self.0);
+    }
+}
+
+fn stage_profile(path: &Path, bytes: &[u8]) -> Result<StagedProfile, String> {
+    let error = "无法保存按键映射。";
+    match std::fs::symlink_metadata(path) {
+        Ok(metadata) if metadata.is_file() => {}
+        Err(failure) if failure.kind() == io::ErrorKind::NotFound => {}
+        _ => return Err(error.into()),
+    }
+    let nonce = getrandom::u64().map_err(|_| error)?;
+    let temp = path.with_extension(format!("json.{nonce:016x}.tmp"));
+    let mut options = std::fs::OpenOptions::new();
+    options.write(true).create_new(true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        options.mode(0o600);
+    }
+    let mut file = options.open(&temp).map_err(|_| error)?;
+    let staged = StagedProfile(temp);
+    file.write_all(bytes)
+        .and_then(|_| file.sync_all())
+        .map_err(|_| error)?;
+    Ok(staged)
 }
 
 fn prepare_private_directory(path: &Path) -> io::Result<()> {
@@ -233,7 +310,10 @@ impl<Emit: FnMut(u16, bool, u64) -> bool> Mapping<Emit> {
             }
             return Ok(None);
         }
-        if !matches!(code, MARK | RECORD | STOP) {
+        // Optional side keys still report their physical press when unbound.
+        if !matches!(code, MARK | RECORD | STOP | VOLUME_UP | VOLUME_DOWN)
+            || (matches!(code, VOLUME_UP | VOLUME_DOWN) && !shortcuts.contains_key(&code))
+        {
             return Ok(Some(code));
         }
         #[cfg(voice_logs)]
@@ -378,6 +458,7 @@ mod tests {
             toggle: chord(4, &[55]),
             hold: chord(36, &[]),
             stop: chord(122, &[]),
+            ..VoiceShortcuts::default()
         };
         updated.save(&path).unwrap();
         let loaded = VoiceShortcuts::load(Some(&path));
@@ -488,7 +569,7 @@ mod tests {
                 hold: chord(9, &[right]),
                 ..VoiceShortcuts::default()
             };
-            let conflict = Err("录音与暂停键、MARK 键和 STOP 键需要不同的快捷键。");
+            let conflict = Err("不同实体按键需要不同的快捷键。");
             assert_eq!(duplicate.validate(), conflict);
             assert_eq!(opposite_side_chords.validate(), conflict);
             assert!(!valid(&chord(9, &[left, right])));
@@ -653,6 +734,124 @@ mod tests {
         assert_eq!(
             &events.borrow()[2..],
             &[(61, true, modifier_flag(61).unwrap()), (61, false, 0)]
+        );
+    }
+
+    #[test]
+    fn volume_keys_are_optional_and_survive_save_without_changing_legacy_bindings() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("voice-shortcuts.json");
+        let old = VoiceShortcuts::default().settings();
+        assert!(!old.shortcuts.contains_key(&5) && !old.shortcuts.contains_key(&6));
+        let config: VoiceShortcuts = serde_json::from_str(
+            r#"{"toggle":{"key":9,"modifiers":[62,55]},"hold":{"key":63,"modifiers":[]},
+                "volumeUp":{"key":111,"modifiers":[]},"volumeDown":{"key":103,"modifiers":[]}}"#,
+        )
+        .unwrap();
+        config.save(&path).unwrap();
+        let new = VoiceShortcuts::load(Some(&path)).settings();
+        for code in [2, 3, 4] {
+            assert_eq!(old.shortcuts[&code], new.shortcuts[&code]);
+        }
+        assert_eq!(new.shortcuts[&5], chord(111, &[]));
+        assert_eq!(new.shortcuts[&6], chord(103, &[]));
+        assert_eq!(new.bindings[&5], Action::Shortcut);
+        assert_eq!(new.bindings[&6], Action::Shortcut);
+        for extra in [
+            r#""volumeUp":{"key":36,"modifiers":[]}"#,
+            r#""volumeDown":{"key":9,"modifiers":[54,59]}"#,
+            r#""volumeDown":{"key":53,"modifiers":[]}"#,
+            r#""volumeUp":{"key":111,"modifiers":[]},"volumeDown":{"key":111,"modifiers":[]}"#,
+        ] {
+            let input = format!(
+                r#"{{"toggle":{{"key":9,"modifiers":[62,55]}},"hold":{{"key":63,"modifiers":[]}}, {extra}}}"#
+            );
+            let invalid: VoiceShortcuts = serde_json::from_str(&input).unwrap();
+            assert!(invalid.save(&path).is_err());
+        }
+        assert_eq!(
+            VoiceShortcuts::load(Some(&path)).settings().shortcuts,
+            new.shortcuts
+        );
+    }
+
+    #[test]
+    fn volume_keys_keep_the_previous_builds_strict_profile_readable() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("voice-shortcuts.json");
+        let config = VoiceShortcuts {
+            hold: chord(61, &[]),
+            volume_up: Some(chord(111, &[])),
+            volume_down: Some(chord(103, &[])),
+            ..VoiceShortcuts::default()
+        };
+        config.save(&path).unwrap();
+        let mut old: BTreeMap<String, Shortcut> =
+            serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();
+        assert_eq!(old.len(), 3);
+        assert_eq!(old["hold"], config.hold);
+        assert_eq!(old["toggle"], config.toggle);
+        assert_eq!(old["stop"], config.stop);
+        // Saving in the previous build must leave the extra bindings intact.
+        old.insert("hold".into(), chord(58, &[]));
+        std::fs::write(&path, serde_json::to_vec(&old).unwrap()).unwrap();
+        let restored = VoiceShortcuts::load(Some(&path));
+        assert_eq!(restored.hold, old["hold"]);
+        assert_eq!(restored.volume_up, config.volume_up);
+        assert_eq!(restored.volume_down, config.volume_down);
+
+        old.insert("hold".into(), chord(111, &[]));
+        std::fs::write(&path, serde_json::to_vec(&old).unwrap()).unwrap();
+        let restored = VoiceShortcuts::load(Some(&path));
+        assert_eq!(restored.hold, old["hold"]);
+        assert_eq!(restored.volume_up, None);
+        assert_eq!(restored.volume_down, config.volume_down);
+        VoiceShortcuts::default().save(&path).unwrap();
+        assert!(VoiceShortcuts::load(Some(&path)).volume_down.is_none());
+    }
+
+    #[test]
+    fn volume_keys_reject_unsafe_extension_without_changing_base_profile() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("voice-shortcuts.json");
+        let previous = VoiceShortcuts::default();
+        previous.save(&path).unwrap();
+        let volume = dir.path().join("volume-shortcuts.json");
+        std::fs::create_dir(&volume).unwrap();
+        let changed = VoiceShortcuts {
+            hold: chord(61, &[]),
+            volume_up: Some(chord(111, &[])),
+            ..VoiceShortcuts::default()
+        };
+        assert!(changed.save(&path).is_err());
+        assert_eq!(VoiceShortcuts::load(Some(&path)).hold, previous.hold);
+        assert!(volume.is_dir());
+        assert_eq!(std::fs::read_dir(dir.path()).unwrap().count(), 2);
+    }
+
+    #[test]
+    fn volume_keys_ignore_repeats_and_release_on_disconnect_or_live_remap() {
+        let events = RefCell::new(Vec::new());
+        let mut mappings = VoiceShortcuts::default().settings().shortcuts;
+        let mut handler = Mapping::new(|key, down, _| {
+            events.borrow_mut().push((key, down));
+            true
+        });
+        handler.event(5, 1, &mappings, || false).unwrap();
+        handler.event(5, 0, &mappings, || false).unwrap();
+        assert!(events.borrow().is_empty());
+        mappings.insert(5, chord(111, &[]));
+        mappings.insert(6, chord(103, &[]));
+        for value in [1, 1, 2] {
+            handler.event(5, value, &mappings, || true).unwrap();
+        }
+        mappings.remove(&5);
+        handler.event(5, 0, &mappings, || false).unwrap();
+        handler.event(6, 1, &mappings, || true).unwrap();
+        drop(handler);
+        assert_eq!(
+            *events.borrow(),
+            [(111, true), (111, false), (103, true), (103, false)]
         );
     }
 

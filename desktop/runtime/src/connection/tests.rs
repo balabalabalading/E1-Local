@@ -6,6 +6,66 @@ use std::net::{TcpListener, TcpStream};
 use std::thread;
 
 #[test]
+fn clock_request_is_pair_scoped_bounded_and_requires_a_live_undo_receipt() {
+    let mut action = ClockRequest {
+        setup_id: "paired".into(),
+        undo: None,
+    };
+    let now = 1_780_000_000;
+    assert_eq!(
+        action.target("paired", Some(now - 12), None, now),
+        Ok((now - 12, now))
+    );
+    assert!(action.target("another", Some(now - 12), None, now).is_err());
+    assert!(action.target("paired", None, None, now).is_err());
+    assert!(action.target("paired", Some(now + 4), None, now).is_err());
+    assert!(action
+        .target("paired", Some(now - 86401), None, now)
+        .is_err());
+    action.undo = Some(now - 40);
+    assert!(action.target("paired", Some(now), None, now).is_err());
+    assert!(action
+        .target("paired", Some(now), Some(now - 41), now)
+        .is_err());
+    assert_eq!(
+        action.target("paired", Some(now), Some(now - 40), now),
+        Ok((now, now - 40))
+    );
+}
+
+#[test]
+fn clock_range_warning_reports_direction_only_for_the_consented_pair() {
+    let request = ClockRequest {
+        setup_id: "paired".into(),
+        undo: None,
+    };
+    let now = 1_780_000_000;
+    let mut snapshot = failed("offline");
+    let passive = serde_json::to_value(&snapshot).unwrap();
+    assert!(passive.get("clockMessage").is_none() && passive.get("clockOutOfRange").is_none());
+    let mut note = |setup: &str, remote| {
+        snapshot.clock = Some(request.target(setup, remote, None, now).unwrap_err());
+        serde_json::to_value(&snapshot).unwrap()
+    };
+    for (remote, direction) in [(now + 86401, "快"), (now - 86401, "慢")] {
+        let result = note("paired", Some(remote));
+        assert_eq!(result["clockOutOfRange"], true);
+        let message = result["clockMessage"].as_str().unwrap();
+        assert!(message.contains(direction) && message.contains("24 小时"));
+        assert_ne!(note("another", Some(remote))["clockOutOfRange"], true);
+    }
+    for value in [None, Some(now), Some(now + 4)] {
+        assert_ne!(note("paired", value)["clockOutOfRange"], true);
+    }
+    for remote in [now + 86400, now - 86400] {
+        assert_eq!(
+            request.target("paired", Some(remote), None, now),
+            Ok((remote, now))
+        );
+    }
+}
+
+#[test]
 fn missing_and_invalid_pairing_have_recovery_states_without_secrets() {
     let directory = tempfile::tempdir().unwrap();
     let path = directory.path().join("session.json");

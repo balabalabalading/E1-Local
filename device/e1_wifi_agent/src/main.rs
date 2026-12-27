@@ -3,6 +3,8 @@ mod keys;
 mod protocol;
 mod recording_names;
 #[cfg(any(target_os = "linux", all(unix, test)))]
+mod telemetry;
+#[cfg(any(target_os = "linux", all(unix, test)))]
 mod trash;
 
 use std::fs::{self, File};
@@ -56,6 +58,8 @@ struct State {
     mic_pid: AtomicI32,
     mic_socket: Mutex<Option<e1_tls::Socket>>,
     recording_io: Mutex<()>,
+    #[cfg(any(target_os = "linux", all(unix, test)))]
+    correction: Mutex<Option<telemetry::Correction>>,
 }
 
 impl State {
@@ -66,6 +70,8 @@ impl State {
             mic_pid: AtomicI32::new(0),
             mic_socket: Mutex::new(None),
             recording_io: Mutex::new(()),
+            #[cfg(any(target_os = "linux", all(unix, test)))]
+            correction: Mutex::new(None),
         }
     }
 }
@@ -545,7 +551,7 @@ fn handle_transport<T: Read + Write>(
         "PING" if parts.next().is_none() => {
             let _ = writeln!(stream, "OK E1-WIFI/{VERSION}");
         }
-        "LIST" if parts.next().is_none() => match list_json(config) {
+        "LIST" if parts.next().is_none() => match list_json(config, state) {
             Ok(body) => {
                 let _ = writeln!(stream, "OK {}", body.len());
                 let _ = stream.write_all(body.as_bytes());
@@ -554,6 +560,19 @@ fn handle_transport<T: Read + Write>(
                 let _ = writeln!(stream, "ERR {}", safe_wire_error(&error));
             }
         },
+        #[cfg(any(target_os = "linux", all(unix, test)))]
+        verb @ ("CLOCK" | "CLOCK_UNDO")
+            if !allow_legacy && config.transport == TransportMode::Tls =>
+        {
+            match telemetry::change(config, state, verb, parts) {
+                Ok(receipt) => {
+                    let _ = writeln!(stream, "OK {verb} {receipt}");
+                }
+                Err(reason) => {
+                    let _ = writeln!(stream, "ERR CLOCK {reason}");
+                }
+            }
+        }
         "GET" => match parse_positive_id(parts.next()) {
             Some(id) if parts.next().is_none() => {
                 if let Err(error) = send_recording(&mut stream, config, id) {
@@ -856,7 +875,7 @@ fn recorder_status(address: &str, capacity: &str) -> String {
     fields
 }
 
-fn list_json(config: &Config) -> Result<String, String> {
+fn list_json(config: &Config, _state: &State) -> Result<String, String> {
     let rows = recordings(config)?;
     let completed = rows.iter().filter(|row| row.new_state == 1).count();
     let local = rows.iter().filter(|row| row.storage_type == 0).count();
@@ -872,10 +891,17 @@ fn list_json(config: &Config) -> Result<String, String> {
             ""
         },
         if config.transport == TransportMode::Tls {
-            recorder_status(
+            let status = recorder_status(
                 &fs::read_to_string("/sys/class/bluetooth/hci0/address").unwrap_or_default(),
                 &fs::read_to_string("/sys/class/power_supply/battery/capacity").unwrap_or_default(),
-            )
+            );
+            #[cfg(any(target_os = "linux", all(unix, test)))]
+            let status = {
+                let mut fields = status;
+                telemetry::append(&mut fields, config, _state);
+                fields
+            };
+            status
         } else {
             String::new()
         }
@@ -1120,6 +1146,10 @@ fn stream_microphone(
     state: &State,
     compact: bool,
 ) -> Result<(), String> {
+    // A clock syscall holds both locks briefly. Let MIC wait for it instead
+    // of reporting a maintenance failure for a fresh voice request.
+    #[cfg(any(target_os = "linux", all(unix, test)))]
+    let correction = state.correction.lock().map_err(|_| "clock unavailable")?;
     // TRASH and capture claim the same gate before checking or opening audio.
     let _recording = state.recording_io.try_lock().map_err(|_| {
         if state.mic_running.load(Ordering::Acquire) {
@@ -1135,6 +1165,8 @@ fn stream_microphone(
     {
         return Err("microphone is already running".into());
     }
+    #[cfg(any(target_os = "linux", all(unix, test)))]
+    drop(correction);
     let child = match Command::new(&config.arecord)
         .args([
             "-q",

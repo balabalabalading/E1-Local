@@ -87,6 +87,32 @@ fn wrong_server_proof_sends_no_secret_or_command_or_legacy_auth() {
     j.join().unwrap();
 }
 #[test]
+fn optional_recorder_telemetry_is_bounded_and_old_lists_still_load() {
+    for (extra, available) in [
+        ("", None),
+        (r#","availableBytes":0"#, Some(0)),
+        (r#","availableBytes":9100000000"#, Some(9_100_000_000)),
+        (r#","availableBytes":-1"#, None),
+        (r#","availableBytes":"bad""#, None),
+        (r#","availableBytes":18446744073709551615"#, None),
+    ] {
+        let (a, j) = server(move |s| {
+            authenticate(s, "LIST");
+            let body = format!(
+                r#"{{"count":0,"completed":0,"local":0,"items":[]{} }}"#,
+                extra
+            );
+            writeln!(s, "OK {}", body.len()).unwrap();
+            s.write_all(body.as_bytes()).unwrap();
+        });
+        let list = client(a).list_recordings().unwrap();
+        assert_eq!(list.available_bytes, available);
+        assert!(list.clock_unix_seconds.is_none());
+        j.join().unwrap();
+    }
+}
+
+#[test]
 fn list_decodes_device_json_and_has_bounded_length() {
     let (a, j) = server(|s| {
         authenticate(s, "LIST");

@@ -85,6 +85,115 @@ pub struct ConnectionSnapshot {
     pub state: &'static str,
     pub message: String,
     pub recordings: Option<RecordingList>,
+    #[serde(flatten)]
+    pub clock: Option<ClockFeedback>,
+}
+
+#[derive(Debug, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ClockFeedback {
+    pub clock_message: &'static str,
+    pub clock_out_of_range: bool,
+}
+
+impl ClockFeedback {
+    fn status(clock_message: &'static str) -> Self {
+        Self {
+            clock_message,
+            clock_out_of_range: false,
+        }
+    }
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(crate) struct ClockRequest {
+    #[serde(rename = "setupID")]
+    setup_id: String,
+    undo: Option<u64>,
+}
+
+impl ClockRequest {
+    fn target(
+        &self,
+        setup: &str,
+        remote: Option<u64>,
+        receipt: Option<u64>,
+        now: u64,
+    ) -> Result<(u64, u64), ClockFeedback> {
+        if setup.is_empty() || setup != self.setup_id {
+            return Err(ClockFeedback::status("配对已变化，未校时。"));
+        }
+        let observed = remote.ok_or(ClockFeedback::status(
+            "当前设备服务不支持校时，可通过 USB 检查更新。",
+        ))?;
+        if let Some(id) = self.undo {
+            return if Some(id) == receipt {
+                Ok((observed, id))
+            } else {
+                Err(ClockFeedback::status("上次校时已无法撤销。"))
+            };
+        }
+        match observed.abs_diff(now) {
+            0..=4 => Err(ClockFeedback::status("E1 与 Mac 时间一致，无需调整。")),
+            5..=86400 => Ok((observed, now)),
+            _ => Err(ClockFeedback {
+                clock_out_of_range: true,
+                clock_message: if observed > now {
+                    "E1 时间偏快，与 Mac 相差超过 24 小时。\n已跳过自动校时，录音前请核对时间。"
+                } else {
+                    "E1 时间偏慢，与 Mac 相差超过 24 小时。\n已跳过自动校时，录音前请核对时间。"
+                },
+            }),
+        }
+    }
+
+    fn apply(
+        &self,
+        path: &Path,
+        setup: &str,
+        client: &Client,
+        list: &mut RecordingList,
+        cancelled: &dyn Fn() -> bool,
+    ) -> ClockFeedback {
+        use std::time::{Instant, SystemTime, UNIX_EPOCH};
+        let started = Instant::now();
+        let Ok(now) = SystemTime::now().duration_since(UNIX_EPOCH) else {
+            return ClockFeedback::status("Mac 时间无效，未校时。");
+        };
+        let (observed, target) = match self.target(
+            setup,
+            list.clock_unix_seconds,
+            list.clock_undo,
+            now.as_secs(),
+        ) {
+            Ok(change) => change,
+            Err(reason) => return reason,
+        };
+        let undo = self.undo.is_some();
+        let result = client.change_clock(observed, target, undo, || {
+            !cancelled()
+                && load_pairing(path).is_ok_and(|p| p.tls.is_some() && p.setup_id() == setup)
+                && started.elapsed() < Duration::from_secs(2)
+        });
+        ClockFeedback::status(match result {
+            Ok(()) => {
+                list.clock_undo = (!undo).then_some(target);
+                if undo {
+                    "已还原校时前的时间偏差。"
+                } else {
+                    "已按 Mac 时间调整 E1。"
+                }
+            }
+            Err(Error::Remote(reason)) if reason == "CLOCK BUSY" => {
+                "设备正在使用或刚完成校时，本次未调整。"
+            }
+            Err(Error::Remote(_)) | Err(Error::InvalidInput(_)) => {
+                "本次未调整 E1 时间，请稍后重连。"
+            }
+            Err(_) => "未能确认校时结果，请刷新并检查 E1 时间。",
+        })
+    }
 }
 
 enum PairingFailure {
@@ -223,6 +332,7 @@ pub fn failed(message: &str) -> ConnectionSnapshot {
         state: "failed",
         message: message.to_owned(),
         recordings: None,
+        clock: None,
     }
 }
 
@@ -254,21 +364,41 @@ fn list_snapshot(client: &Client) -> ConnectionSnapshot {
             state: "connected",
             message: format!("已验证 E1 身份，读取 {} 条录音。", list.count),
             recordings: Some(list),
+            clock: None,
         },
         Err(error) => core_failure(error),
     }
 }
 
 pub fn check_from_path(path: &Path, cancelled: &dyn Fn() -> bool) -> ConnectionSnapshot {
+    refresh_from_path(path, None, cancelled)
+}
+
+fn refresh_from_path(
+    path: &Path,
+    clock: Option<&ClockRequest>,
+    cancelled: &dyn Fn() -> bool,
+) -> ConnectionSnapshot {
     let pairing = match load_pairing(path) {
         Ok(pairing) => pairing,
         Err(error) => return failed(failure_status(error).message),
     };
+    let setup = clock
+        .filter(|_| pairing.tls.is_some())
+        .map(|_| pairing.setup_id());
     let resolver = resolution::EndpointResolver::new(pairing, Duration::from_secs(5));
     match resolver.resolve(resolver.cached(), cancelled) {
         Ok(_) if cancelled() => failed("地址解析已取消，未开始新的业务操作。"),
         Ok(client) => {
-            let snapshot = list_snapshot(&client);
+            let mut snapshot = list_snapshot(&client);
+            if let (Some(action), Some(list)) = (clock, &mut snapshot.recordings) {
+                if !cancelled() {
+                    snapshot.clock = Some(match setup.as_deref() {
+                        Some(id) => action.apply(path, id, &client, list, cancelled),
+                        None => ClockFeedback::status("当前连接不支持安全校时。"),
+                    });
+                }
+            }
             #[cfg(target_os = "macos")]
             if let Some(list) = &snapshot.recordings {
                 resolver.record_success(&client, list.bluetooth_address.as_deref());
@@ -288,8 +418,15 @@ pub fn check_from_path(path: &Path, cancelled: &dyn Fn() -> bool) -> ConnectionS
 }
 
 pub fn check_saved_connection(cancelled: &dyn Fn() -> bool) -> ConnectionSnapshot {
+    refresh_with_clock(None, cancelled)
+}
+
+pub(crate) fn refresh_with_clock(
+    clock: Option<&ClockRequest>,
+    cancelled: &dyn Fn() -> bool,
+) -> ConnectionSnapshot {
     match default_pairing_path() {
-        Some(path) => check_from_path(&path, cancelled),
+        Some(path) => refresh_from_path(&path, clock, cancelled),
         None => failed(default_pairing_status().message),
     }
 }

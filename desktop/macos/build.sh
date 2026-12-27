@@ -4,10 +4,20 @@ set -euo pipefail
 cd "$(dirname "$0")/../.."
 app_name="E1 Local.app"
 source desktop/macos/toolchain.sh
-if [[ $# == 0 || ( $# == 1 && "$1" == --debug ) ]]; then
+if [[ $# == 0 || ( $# == 1 && ( "$1" == --debug || "$1" == --install-debug ) ) ]]; then
     profile=debug
     root="$out/debug"
     sign_identity=-
+    if [[ "${1:-}" == --install-debug ]]; then
+        # Signing with a distribution identity is an explicit local opt-in.
+        root="$HOME/Applications"
+        app_name="E1 Local Debug.app"
+        reference="/Applications/E1 Local.app"
+        codesign --verify --strict -R='identifier "dev.e1local.companion" and anchor apple generic and certificate leaf[field.1.2.840.113635.100.6.1.13] exists' "$reference"
+        if [[ -e "$root/$app_name" ]]; then
+            [[ "$(plutil -extract CFBundleIdentifier raw "$root/$app_name/Contents/Info.plist")" == dev.e1local.companion ]]
+        fi
+    fi
     swift+=(-D DEBUG -Onone -g)
     build_runtime
 elif [[ $# == 1 && "$1" == --release ]]; then
@@ -17,14 +27,20 @@ elif [[ $# == 1 && "$1" == --release ]]; then
     swift+=("${swift_release_paths[@]}" -O -whole-module-optimization -Xlinker -dead_strip)
     build_runtime --release
 else
-    echo "Usage: $0 [--debug|--release]" >&2
+    echo "Usage: $0 [--debug|--install-debug|--release]" >&2
     exit 2
 fi
 python="${E1_PYTHON:-$(command -v python3.11 || command -v python3)}"
 "$python" -c 'import tomllib' || { echo 'Set E1_PYTHON to Python 3.11 or later.' >&2; exit 2; }
 mkdir -p "$root" "$out/AppIcon.iconset"
 stage=$(mktemp -d "$root/.e1-build.XXXXXXXX")
+trap 'rm -rf -- "$stage"' EXIT
 bundle="$stage/$app_name"
+if [[ "${1:-}" == --install-debug ]]; then
+    codesign -d --extract-certificates="$stage/leaf" "$reference"
+    sign_identity=$(shasum -a 1 "$stage/leaf0" | awk '{print toupper($1)}')
+    [[ "$sign_identity" =~ ^[0-9A-F]{40}$ ]] || exit 1
+fi
 resources="$bundle/Contents/Resources"
 mkdir -p "$bundle/Contents/MacOS" "$resources"
 cp "$host/Info.plist" "$bundle/Contents/"
@@ -66,17 +82,10 @@ done
 cp "$resources/ThirdParty/README.txt" "$resources/THIRD-PARTY-NOTICES.txt"
 codesign --force --options runtime --sign "$sign_identity" --timestamp=none "$bundle"
 codesign --verify --strict "$bundle"
-# Replace only generated output. Retain the previous build if installation fails.
-if [[ -e "$root/$app_name" || -L "$root/$app_name" ]]; then
-    mv "$root/$app_name" "$stage/previous.app"
+if [[ "${1:-}" == --install-debug ]]; then
+    requirement=$(codesign -d -r- "$reference" 2>&1 | sed -n 's/^designated => //p')
+    [[ -n "$requirement" ]] || exit 1
+    codesign --verify --strict -R="$requirement" "$bundle"
 fi
-if ! mv "$bundle" "$root/$app_name"; then
-    if [[ -e "$stage/previous.app" ]]; then mv "$stage/previous.app" "$root/$app_name"; fi
-    exit 1
-fi
-if [[ -e "$stage/previous.app" ]]; then
-    echo "Previous build retained in $stage/previous.app" >&2
-else
-    rmdir "$stage"
-fi
+"$python" "$host/Tools/install_build.py" "$bundle" "$root/$app_name"
 echo "$root/$app_name"

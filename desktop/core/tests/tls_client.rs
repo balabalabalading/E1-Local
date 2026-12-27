@@ -79,6 +79,40 @@ fn listener() -> (TcpListener, SocketAddr) {
     (l, a)
 }
 #[test]
+fn clock_write_requires_tls_and_an_exact_receipt() {
+    let fixture = Fixture::new();
+    let (l, address) = listener();
+    let client =
+        Client::new_secure(address, TOKEN, Duration::from_secs(2), &fixture.ca, NAME).unwrap();
+    let plain = Client::new(address, TOKEN, Duration::from_secs(1)).unwrap();
+    assert!(matches!(
+        plain.change_clock(1780000000, 1780000060, false, || true),
+        Err(Error::InvalidInput(_))
+    ));
+    let server = thread::spawn(move || {
+        for response in [
+            "OK CLOCK 1780000060",
+            "OK CLOCK 1780000061",
+            "ERR CLOCK BUSY",
+        ] {
+            let (socket, _) = l.accept().unwrap();
+            let mut stream = fixture
+                .identity
+                .accept(socket, Duration::from_secs(2))
+                .unwrap();
+            authenticate(&mut stream, "CLOCK 1780000000 1780000060");
+            writeln!(stream, "{response}").unwrap();
+            stream.flush().unwrap();
+        }
+    });
+    let write = || client.change_clock(1780000000, 1780000060, false, || true);
+    write().unwrap();
+    assert!(matches!(write(), Err(Error::Protocol(_))));
+    assert!(matches!(write(), Err(Error::Remote(_))));
+    server.join().unwrap();
+}
+
+#[test]
 fn secure_clone_and_readdress_preserve_trust_hmac_and_complete_stream_bytes() {
     let fixture = Fixture::new();
     let (l, address) = listener();
